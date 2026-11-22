@@ -64,6 +64,18 @@ jobs:
       - name: Browser smoke
         run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" node scripts/smoke-release.cjs
 
+      # The prod compose always sets HISTORY_PG_DSN. v1.3.0 imported cleanly but
+      # could not find its schema file in the image, so the archive never started
+      # while the page still loaded (#118). Only this log line proves it started.
+      - name: The Timescale archive started
+        run: |
+          for _ in $(seq 1 24); do
+            docker compose logs api 2>&1 | grep -q "history: started (timescale" && exit 0
+            sleep 5
+          done
+          docker compose logs api 2>&1 | grep -i "history" | tail -20
+          exit 1
+
       - name: Dump container logs
         if: failure()
         run: |

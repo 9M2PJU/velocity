@@ -54,6 +54,10 @@ services:
       # compose-internal network only: the dev stack publishes nothing but
       # nginx on 127.0.0.1, so there is no password to manage here.
       HISTORY_PG_DSN: postgresql://velocity@timescale:5432/velocity
+      # The default `lite` profile turns recording off to spare an 8 GB box the
+      # SQLite mmap. Here the archive is Timescale in its own container, so
+      # recording stays on; without this the stack never recorded a fix.
+      HISTORY_ENABLED: 1
     depends_on:
       timescale:
         condition: service_healthy

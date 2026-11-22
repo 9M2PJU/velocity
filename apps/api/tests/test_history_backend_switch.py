@@ -229,3 +229,24 @@ def test_dsn_for_database_refuses_an_injected_name() -> None:
 
 async def _noop() -> None:
     return None
+
+
+def test_schema_sql_is_found_in_the_image_layout(tmp_path, monkeypatch) -> None:
+    """The image copies app/ to /srv/app and the schema to /srv/infra/db.
+
+    v1.3.0 resolved it against / instead, so the published image could not
+    apply the schema and never started the Timescale archive (#118).
+    """
+    from app import history_pg
+
+    monkeypatch.delenv("HISTORY_PG_SCHEMA_SQL", raising=False)
+    srv = tmp_path / "srv"
+    (srv / "app").mkdir(parents=True)
+    (srv / "infra" / "db").mkdir(parents=True)
+    sql = srv / "infra" / "db" / "20_history_timescale.sql"
+    sql.write_text("-- schema\n")
+    here = srv / "app" / "history_pg.py"
+    here.write_text("")
+    assert history_pg._schema_sql_path(here) == sql.resolve()
+    # And the source tree still resolves to the real repo file.
+    assert history_pg._schema_sql_path().exists()

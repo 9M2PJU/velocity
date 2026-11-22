@@ -78,13 +78,14 @@ SOURCE_MIGRATED = 1
 SOURCE_UPSTREAM = 2
 
 
-def _schema_sql_path() -> Path:
+def _schema_sql_path(here: Path | None = None) -> Path:
     """Resolve the timescale schema SQL lazily (never at import).
 
-    In the source tree this file is at apps/api/app/history_pg.py so
-    parents[3] reaches the repo root; in the Docker image only apps/api/app
-    is copied to /srv/app (2 parents) and the schema lives at
-    /srv/infra/db/20_history_timescale.sql (copied by the Dockerfile).
+    The nearest ancestor holding infra/db/20_history_timescale.sql wins. In the
+    source tree that is the repo root (apps/api/app/history_pg.py, three up);
+    in the Docker image it is /srv, one up from /srv/app, where the Dockerfile
+    copies it. v1.3.0 looked at / instead of /srv, so the image could not
+    apply the schema and the Timescale archive never started (#118).
     HISTORY_PG_SCHEMA_SQL overrides for custom deployments.
     """
     import os
@@ -92,13 +93,9 @@ def _schema_sql_path() -> Path:
     override = os.environ.get("HISTORY_PG_SCHEMA_SQL")
     if override:
         return Path(override)
-    parents = Path(__file__).resolve().parents
-    if len(parents) > 3:
-        candidate = parents[3] / "infra" / "db" / "20_history_timescale.sql"
-        if candidate.exists():
-            return candidate
-    fallback = parents[-1] / "infra" / "db" / "20_history_timescale.sql"
-    return fallback
+    rel = Path("infra") / "db" / "20_history_timescale.sql"
+    parents = (here or Path(__file__)).resolve().parents
+    return next((p / rel for p in parents if (p / rel).exists()), parents[-1] / rel)
 
 
 # Kept for tests that import the path directly; resolved lazily by callers.
