@@ -40,6 +40,22 @@ python near.py 2026-11-18 54.35 9.8 60 5000
 Prints the aircraft types and registrations with the most positions inside
 that circle, which is how you tell a flight school from a military training area.
 
+## Draw one from Velocity's own archive
+
+```bash
+# history.db, output, start, end (UTC), box, optional width, kind (aircraft|vessel), borders
+python archive.py data/history.db us.png 2026-11-05T15:00:00Z 2026-11-05T17:00:00Z -126 23 -66 50 4000 aircraft ne_50m_admin_0.geojson
+```
+
+Same look, read from the app's SQLite archive (read-only, safe beside a running
+app). The archive only holds the hours the stack was running, so check
+`/api/history/coverage` for a dense window first: two hours of 5 November 2026
+gave 2.3M positions from 15,604 aircraft over the contiguous US.
+
+It reads one SQLite file. With `HISTORY_ROOTS` set the archive is split into
+daily shards and coverage reports all of them; pass the shard for the day you
+want, one day per run.
+
 ## Want it live instead?
 
 Velocity records the same kind of data continuously from public feeds and lets

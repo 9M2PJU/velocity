@@ -47,6 +47,15 @@ jobs:
       - name: Build release images
         run: docker compose build
 
+      # Optional backends import lazily, so a module that cannot import inside
+      # the image never stops the boot below: v1.2.0 shipped a history_pg that
+      # raised on import (#118) and the browser smoke still passed.
+      - name: Every app module imports inside the api image
+        run: >
+          docker compose run --rm --no-deps
+          -v "$PWD/scripts/import_all_modules.py:/tmp/import_all_modules.py:ro"
+          --entrypoint python api /tmp/import_all_modules.py
+
       # `up -d` returns once web-build has completed (nginx depends on it);
       # a failed web build fails this step instead of leaving a stale bundle.
       - name: Boot the production stack (keyless, no .env)

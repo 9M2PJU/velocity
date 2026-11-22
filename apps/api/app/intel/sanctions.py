@@ -22,7 +22,7 @@ all three merge into one index where a key maps to every designation that
 carries it:
 
 * **OFAC SDN** (CSV) — the only list with aircraft tail numbers and MMSIs.
-* **UK OFSI** (CSV) — 81 ships, IMO inside a labelled span in free text.
+* **UK Sanctions List** (FCDO XML) — 693 ships, IMO in its own element.
 * **UN Security Council** (XML) — names only, no vessel element at all.
 
 The **EU** FSD export is deliberately not loaded, and the reason is measured
@@ -230,72 +230,80 @@ def parse_sdn_csv(text: str) -> SanctionsIndex:
     return idx
 
 
-# ── UK OFSI consolidated list ───────────────────────────────────────────────
-# CSV, two header rows (a "Last Updated" line, then the real header). 36 columns,
-# 19,761 rows measured 2026-08-05: 13,863 individuals, 5,817 entities and 81
-# ships. The ship identifiers are not columns either — they are labelled spans
-# inside `Other Information`, e.g. `(IMO number):7408873 (Flag of ship):North
-# Korea (Type of ship):Oil tanker`.
-UK_CSV_URL = "https://ofsistorage.blob.core.windows.net/publishlive/2022format/ConList.csv"
-
-_UK_IMO_RE = re.compile(r"\(IMO number\)\s*:\s*(\d{7})", re.I)
-_UK_FLAG_RE = re.compile(r"\(Flag of ship\)\s*:\s*([^(]+)", re.I)
-_UK_TYPE_RE = re.compile(r"\(Type of ship\)\s*:\s*([^(]+)", re.I)
-_UK_OWNER_RE = re.compile(r"\(Current owners\)\s*:\s*([^(]+)", re.I)
+# ── UK Sanctions List (FCDO) ────────────────────────────────────────────────
+# The OFSI consolidated list (ConList.csv) closed on 2026-01-28 and its blob now
+# answers 409 PublicAccessNotPermitted (issue #119). The FCDO UK Sanctions List
+# is the only UK source since. XML, 22 MB, measured 2026-11-22: 6,448
+# designations, of which 4,070 individuals, 1,685 entities and 693 ships. Ships
+# carry `ShipDetails/Ship/IMONumbers/IMONumber` written `IMO9562233`.
+UK_XML_URL = "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml"
+UK_LIST_NAME = "UK Sanctions List"
+_UK_IMO_RE = re.compile(r"^\s*(?:IMO)?\s*(\d{7})\s*$", re.I)
 
 
-def parse_uk_csv(text: str) -> SanctionsIndex:
-    """Parse the OFSI consolidated list. Pure, testable off a fixture."""
+def parse_uk_xml(text: str) -> SanctionsIndex:
+    """Parse the FCDO UK Sanctions List. Pure, testable off a fixture."""
+    from xml.etree import ElementTree as ET  # noqa: PLC0415 — stdlib, parse-time only
+
     idx = SanctionsIndex(fetched_at=time.time(), rows=0)
-    rows = list(csv.reader(io.StringIO(text)))
-    # Find the real header: the first row naming the group column.
-    head_i = next((i for i, r in enumerate(rows[:5]) if "Group Type" in r), None)
-    if head_i is None:
+    try:
+        root = ET.fromstring(text)  # noqa: S314 — a government XML feed, not user input
+    except ET.ParseError:
         return idx
-    hdr = rows[head_i]
-    col = {h: i for i, h in enumerate(hdr)}
 
-    def cell(r: list[str], name: str) -> str | None:
-        i = col.get(name)
-        if i is None or i >= len(r):
-            return None
-        v = r[i].strip()
+    def txt(el: Any, path: str) -> str | None:
+        v = (el.findtext(path) or "").strip()
         return v or None
 
-    for r in rows[head_i + 1 :]:
-        if len(r) < len(hdr):
-            continue
+    for d in root.iter("Designation"):
         idx.rows += 1
-        # OFSI splits a name across Name 1..6; Name 6 carries the whole thing
-        # for ships and entities and the surname for individuals.
-        parts = [cell(r, f"Name {i}") for i in (6, 1, 2, 3, 4, 5)]
-        name = next((p for p in parts if p), None)
+        names = d.findall("Names/Name")
+        primary = next(
+            (n for n in names if (n.findtext("NameType") or "").strip().lower() == "primary name"),
+            names[0] if names else None,
+        )
+        if primary is None:
+            continue
+        # Name1..5 are forenames for individuals; Name6 is the surname, or the
+        # whole name for entities and ships.
+        name = " ".join(p for i in range(1, 7) if (p := txt(primary, f"Name{i}")))
         if not name:
             continue
-        group = (cell(r, "Group Type") or "Entity").lower()
-        sdn_type = {"ship": "vessel", "individual": "individual"}.get(group, "entity")
-        other = cell(r, "Other Information") or ""
-        imo_m = _UK_IMO_RE.search(other)
-        gid = cell(r, "Group ID") or "0"
-        flag = _UK_FLAG_RE.search(other)
-        vtype = _UK_TYPE_RE.search(other)
-        owner = _UK_OWNER_RE.search(other)
+        kind = (txt(d, "IndividualEntityShip") or "Entity").lower()
+        sdn_type = {"ship": "vessel", "individual": "individual"}.get(kind, "entity")
+        ship = d.find("ShipDetails/Ship")
+        imo = None
+        if ship is not None:
+            imo_m = _UK_IMO_RE.match(ship.findtext("IMONumbers/IMONumber") or "")
+            imo = int(imo_m.group(1)) if imo_m else None
+        gid = txt(d, "OFSIGroupID") or ""
         idx.add(
             Designation(
                 ent_num=int(gid) if gid.isdigit() else 0,
                 name=name,
                 sdn_type=sdn_type,
-                programs=tuple(p for p in [cell(r, "Regime")] if p),
-                imo=int(imo_m.group(1)) if imo_m else None,
-                vessel_type=vtype.group(1).strip() if vtype else None,
-                vessel_flag=flag.group(1).strip() if flag else None,
-                vessel_owner=owner.group(1).strip() if owner else None,
-                remarks=other or None,
-                list_name="UK OFSI",
-                list_url="https://www.gov.uk/government/publications/financial-sanctions-consolidated-list-of-targets",
+                programs=tuple(p for p in [txt(d, "RegimeName")] if p),
+                imo=imo,
+                vessel_type=txt(ship, "TypeOfShipDetails/TypeOfShip") if ship is not None else None,
+                vessel_flag=(
+                    txt(ship, "CurrentBelievedFlagOfShips/CurrentBelievedFlagOfShip")
+                    if ship is not None
+                    else None
+                ),
+                vessel_owner=(
+                    txt(ship, "CurrentOwnerOperators/CurrentOwnerOperator")
+                    if ship is not None
+                    else None
+                ),
+                remarks=txt(d, "OtherInformation"),
+                list_name=UK_LIST_NAME,
+                list_url="https://www.gov.uk/government/publications/the-uk-sanctions-list",
             )
         )
-    idx.lists = ["UK OFSI"]
+    # A well-formed page that is not the list (an HTML error served as 200) must
+    # not read as "UK consulted, nothing found": _load reports it as failed.
+    if root.tag == "Designations" and idx.rows:
+        idx.lists = [UK_LIST_NAME]
     return idx
 
 
@@ -332,9 +340,7 @@ def parse_un_xml(text: str) -> SanctionsIndex:
                     ent_num=int(ref) if ref.isdigit() else 0,
                     name=name,
                     sdn_type=kind,
-                    programs=tuple(
-                        p for p in [(el.findtext("UN_LIST_TYPE") or "").strip()] if p
-                    ),
+                    programs=tuple(p for p in [(el.findtext("UN_LIST_TYPE") or "").strip()] if p),
                     remarks=(el.findtext("COMMENTS1") or "").strip() or None,
                     list_name="UN Security Council",
                     list_url="https://www.un.org/securitycouncil/content/un-sc-consolidated-list",
@@ -370,7 +376,7 @@ async def _load() -> SanctionsIndex:
     sources: list[tuple[str, str, bool, Any]] = [
         # 302 to a presigned us-gov-west-1 S3 URL, so this one follows redirects.
         ("OFAC SDN", SDN_CSV_URL, True, parse_sdn_csv),
-        ("UK OFSI", UK_CSV_URL, True, parse_uk_csv),
+        (UK_LIST_NAME, UK_XML_URL, True, parse_uk_xml),
         ("UN Security Council", UN_XML_URL, True, parse_un_xml),
     ]
     texts = await asyncio.gather(
@@ -384,9 +390,14 @@ async def _load() -> SanctionsIndex:
         # Tens of MB of CSV and XML. Off the loop: this runs once per TTL and it
         # would stall every other request for the duration when it does.
         try:
-            merged.merge(await asyncio.to_thread(parser, text))
+            part = await asyncio.to_thread(parser, text)
         except Exception as exc:  # noqa: BLE001 — one bad list must not lose the others
             merged.failed[name] = f"parse failed: {exc}"[:200]
+            continue
+        if name not in part.lists:
+            merged.failed[name] = "response did not parse as this list"
+            continue
+        merged.merge(part)
     return merged
 
 

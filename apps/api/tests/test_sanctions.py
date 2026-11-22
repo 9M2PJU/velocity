@@ -16,19 +16,19 @@ from app.intel.sanctions import (
     match_vessel,
     normalize_name,
     parse_sdn_csv,
-    parse_uk_csv,
+    parse_uk_xml,
     parse_un_xml,
 )
 
 SDN = (
     '4243,"EBANO","vessel","CUBA",-0- ,-0- ,"General Cargo","2595","1865","Panama",-0- ,'
-    '"Vessel Registration Identification IMO 7406784; f.k.a. \'ANA I\'."\n'
+    "\"Vessel Registration Identification IMO 7406784; f.k.a. 'ANA I'.\"\n"
     '11111,"ARTAVIL","vessel","IRAN",-0- ,"EQZC","Crude Oil Tanker",-0- ,-0- ,"Iran",'
     '"NITC","Vessel Registration Identification IMO 9187629; MMSI 572469210."\n'
     '15432,"EP-GOL","aircraft","SDGT",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,'
     '"Aircraft Model IL-76TD; Linked To: POUYA AIR."\n'
     '306,"BANCO NACIONAL DE CUBA",-0- ,"CUBA",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,'
-    '"a.k.a. \'BNC\'."\n'
+    "\"a.k.a. 'BNC'.\"\n"
     '77777,"SOVCOMFLOT SHIP","vessel","[RUSSIA-EO14024] [UKRAINE-EO13662]",-0- ,-0- ,'
     '"Crude Oil Tanker",-0- ,-0- ,"Russia",-0- ,-0- \n'
 )
@@ -90,18 +90,30 @@ def test_name_folding_survives_ais_spelling(idx) -> None:
     assert match_vessel(idx, name="ebano") is not None
 
 
-# ── UK OFSI ────────────────────────────────────────────────────────────────
-# Two header rows, and the ship identifiers are labelled spans inside the free
-# text rather than columns. Both are why this needs its own parser.
+# ── UK Sanctions List ──────────────────────────────────────────────────────
+# Shape copied from the FCDO XML (2026-11-22): the IMO carries an "IMO" prefix
+# and an individual's name is split across Name1..Name6.
 UK = (
-    "Last Updated,03/06/2026\n"
-    "Name 6,Name 1,Group Type,Other Information,Regime,Group ID\n"
-    "SAM JONG 2,,Ship,"
-    '"Listed as asset of Korea Samjong Shipping (IMO number):7408873 '
-    '(Current owners):Korea Samjong Shipping (Flag of ship):North Korea '
-    '(Type of ship):Oil tanker",'
-    "Democratic People's Republic of Korea,13651\n"
-    "SOME BANK,,Entity,A bank,Russia,99001\n"
+    '<?xml version="1.0" encoding="utf-8"?><Designations>'
+    "<DateGenerated>20/11/2026</DateGenerated>"
+    "<Designation><UniqueID>DPR0001</UniqueID><OFSIGroupID>13651</OFSIGroupID>"
+    "<Names><Name><Name6>Tian Tai 36</Name6><NameType>Alias</NameType></Name>"
+    "<Name><Name6>SAM JONG 2</Name6><NameType>Primary Name</NameType></Name></Names>"
+    "<RegimeName>The Democratic People's Republic of Korea (Sanctions) (EU Exit) Regulations 2019</RegimeName>"
+    "<IndividualEntityShip>Ship</IndividualEntityShip>"
+    "<ShipDetails><Ship><IMONumbers><IMONumber>IMO7408873</IMONumber></IMONumbers>"
+    "<CurrentOwnerOperators><CurrentOwnerOperator>Korea Samjong Shipping </CurrentOwnerOperator></CurrentOwnerOperators>"
+    "<CurrentBelievedFlagOfShips><CurrentBelievedFlagOfShip>North Korea</CurrentBelievedFlagOfShip></CurrentBelievedFlagOfShips>"
+    "<TypeOfShipDetails><TypeOfShip>Oil tanker</TypeOfShip></TypeOfShipDetails></Ship></ShipDetails>"
+    "</Designation>"
+    "<Designation><UniqueID>AFG0002</UniqueID>"
+    "<Names><Name><Name1>MOHAMMAD</Name1><Name2>HASSAN</Name2><Name6>AKHUND</Name6>"
+    "<NameType>Primary Name</NameType></Name></Names>"
+    "<IndividualEntityShip>Individual</IndividualEntityShip></Designation>"
+    "<Designation><UniqueID>RUS0001</UniqueID><Names><Name><Name6>SOME BANK</Name6>"
+    "<NameType>Primary Name</NameType></Name></Names>"
+    "<IndividualEntityShip>Entity</IndividualEntityShip></Designation>"
+    "</Designations>"
 )
 
 UN = (
@@ -116,15 +128,17 @@ UN = (
 )
 
 
-def test_uk_pulls_the_imo_out_of_a_labelled_span() -> None:
-    idx = parse_uk_csv(UK)
-    assert idx.counts() == {"vessel": 1, "entity": 1}
+def test_uk_reads_the_prefixed_imo_and_the_primary_name() -> None:
+    idx = parse_uk_xml(UK)
+    assert idx.counts() == {"vessel": 1, "individual": 1, "entity": 1}
     m = match_vessel(idx, imo=7408873)
     assert m is not None
     assert m.designation.name == "SAM JONG 2"
     assert m.designation.vessel_flag == "North Korea"
     assert m.designation.vessel_type == "Oil tanker"
-    assert m.designation.list_name == "UK OFSI"
+    assert m.designation.vessel_owner == "Korea Samjong Shipping"
+    assert m.designation.list_name == "UK Sanctions List"
+    assert "MOHAMMAD HASSAN AKHUND" in [d.name for d in idx.designations]
 
 
 def test_un_parses_individuals_and_entities() -> None:
@@ -142,15 +156,34 @@ def test_a_hull_on_two_lists_reports_both() -> None:
         '"Vessel Registration Identification IMO 7408873."\n'
     )
     merged.merge(ofac)
-    merged.merge(parse_uk_csv(UK))
+    merged.merge(parse_uk_xml(UK))
     m = match_vessel(merged, imo=7408873)
     assert m is not None
-    assert m.lists == ("OFAC SDN", "UK OFSI")
-    assert m.as_dict()["lists"] == ["OFAC SDN", "UK OFSI"]
+    assert m.lists == ("OFAC SDN", "UK Sanctions List")
+    assert m.as_dict()["lists"] == ["OFAC SDN", "UK Sanctions List"]
 
 
 def test_a_broken_list_yields_nothing_rather_than_raising() -> None:
     # A parse failure must not take the other lists down with it, and must not
     # look like a clean list either.
     assert parse_un_xml("<not xml").counts() == {}
-    assert parse_uk_csv("no header here\n").counts() == {}
+    assert parse_uk_xml("<not xml").counts() == {}
+
+
+def test_a_page_that_is_not_the_uk_list_is_not_marked_consulted() -> None:
+    assert parse_uk_xml("<html><body>Temporarily unavailable</body></html>").lists == []
+
+
+async def test_load_reports_a_list_that_answered_with_the_wrong_document(monkeypatch) -> None:
+    from app.intel import sanctions
+
+    async def fake_fetch(url: str, *, follow: bool = False) -> str:
+        if url == sanctions.UK_XML_URL:
+            return "<html><body>Temporarily unavailable</body></html>"
+        return UN if url == sanctions.UN_XML_URL else ""
+
+    monkeypatch.setattr(sanctions, "_fetch", fake_fetch)
+    idx = await sanctions._load()
+    assert "UK Sanctions List" in idx.failed
+    assert "UK Sanctions List" not in idx.lists
+    assert "UN Security Council" in idx.lists
