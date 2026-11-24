@@ -24,6 +24,8 @@ pip install numpy matplotlib pillow
 python density.py 2026-11-18 germany.png 5.5 47.2 15.5 55.1 2600
 # optional: GeoJSON borders/coastlines drawn faintly on top (e.g. Natural Earth admin-0)
 python density.py 2026-11-18 germany.png 5.5 47.2 15.5 55.1 2600 ne_50m_admin_0.geojson
+# several days, comma-separated, add up into one map (a week renders in about a minute)
+python density.py 2026-11-14,2026-11-15,2026-11-16 germany-3d.png 5.5 47.2 15.5 55.1 2600
 ```
 
 Every position report adds one to its pixel; brightness is the log of the

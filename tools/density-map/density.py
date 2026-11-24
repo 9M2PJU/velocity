@@ -1,6 +1,7 @@
 """Density map of every aircraft position in a bbox from an adsb.lol globe_history day.
 
-usage: python density.py <day_dir_with_traces> <out.png> <lon0> <lat0> <lon1> <lat1> [width_px] [borders.geojson ...]
+usage: python density.py <day_dir_with_traces>[,<day_dir>...] <out.png> <lon0> <lat0> <lon1> <lat1> [width_px] [borders.geojson ...]
+  Several day directories, comma-separated, are added together (a week, a month).
 Data: https://github.com/adsblol/globe_history_2026 (ODbL-1.0).
 """
 import gzip
@@ -14,7 +15,7 @@ import numpy as np
 from matplotlib import colormaps
 from PIL import Image
 
-day, out = Path(sys.argv[1]), sys.argv[2]
+days, out = [Path(d) for d in sys.argv[1].split(",")], sys.argv[2]
 lon0, lat0, lon1, lat1 = map(float, sys.argv[3:7])
 W = int(sys.argv[7]) if len(sys.argv) > 7 else 3000
 # equirectangular, x stretched by cos(mid-lat) so shapes look right
@@ -40,18 +41,31 @@ def load(path):
         return None
     x = ((a[:, 1] - lon0) / (lon1 - lon0) * (W - 1)).astype(np.int32)
     y = ((lat1 - a[:, 0]) / (lat1 - lat0) * (H - 1)).astype(np.int32)
-    return np.bincount(y * W + x, minlength=W * H).astype(np.uint32)
+    # Pixel indices, not a full grid: shipping a W*H grid back per file made a week take >15 min.
+    return y * W + x
 
 
 if __name__ == "__main__":
-    files = [p for p in (day / "traces").rglob("*") if p.is_file()]
+    files = [p for day in days for p in (day / "traces").rglob("*") if p.is_file()]
     grid = np.zeros(W * H, dtype=np.uint64)
-    n_ac = 0
+    n_ac, batch, pending = 0, [], 0
+
+    def flush():
+        global grid
+        if batch:
+            grid += np.bincount(np.concatenate(batch), minlength=W * H).astype(np.uint64)
+            batch.clear()
+
     with Pool() as pool:
-        for g in pool.imap_unordered(load, files, chunksize=64):
-            if g is not None:
-                grid += g
+        for idx in pool.imap_unordered(load, files, chunksize=64):
+            if idx is not None:
+                batch.append(idx)
                 n_ac += 1
+                pending += len(idx)
+                if pending > 20_000_000:
+                    flush()
+                    pending = 0
+    flush()
     total = int(grid.sum())
     img = np.log1p(grid.reshape(H, W).astype(np.float64))
     img /= np.percentile(img[img > 0], 99.0) if total else 1
@@ -70,4 +84,4 @@ if __name__ == "__main__":
             for ring in rings:
                 draw.line([px(lo, la) for lo, la, *_ in ring], fill=(150, 160, 175), width=max(1, W // 900))
     im.save(out)
-    print(f"{out}: {W}x{H}, {total:,} positions from {n_ac:,} aircraft ({len(files):,} trace files)")
+    print(f"{out}: {W}x{H}, {total:,} positions from {n_ac:,} aircraft-days ({len(files):,} trace files)")
