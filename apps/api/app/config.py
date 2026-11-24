@@ -292,6 +292,10 @@ class Settings(BaseSettings):
     # rules, airplanes.live 200+text throttle, CelesTrak 403 bursts); this bounds
     # /mcp request rate independently of the compute cap. 0 disables it.
     mcp_ratelimit_per_min: int = 120  # MCP_RATELIMIT_PER_MIN (0 = off)
+    # Which tools the MCP server lists. "core" (default) is the 25 tools for
+    # aircraft, vessels, history, alerts and governed actions; 94 tools is too
+    # many for an agent to choose between. "full" exposes every feed tool.
+    mcp_toolset: str = "core"  # MCP_TOOLSET = core | full
     # General per-client cap on EVERY /api/ path (one bucket per client), on top
     # of the compute and /mcp caps. Generous on purpose: a globe session is the
     # 1 Hz ADS-B poll (60/min) plus many 5-30 s layer polls plus imagery tile

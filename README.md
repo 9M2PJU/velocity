@@ -5,7 +5,7 @@ sees, so you can rewind to any past moment. No API keys, no account.
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0-orange.svg)](./LICENSE)
 [![Version](https://img.shields.io/github/v/release/AndrewCTF/velocity?label=release&color=blue)](https://github.com/AndrewCTF/velocity/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-3332%20passing-brightgreen.svg)](#tests)
+[![Tests](https://img.shields.io/badge/tests-3338%20passing-brightgreen.svg)](#tests)
 [![No keys required](https://img.shields.io/badge/API%20keys-optional-success.svg)](#what-it-pulls-in)
 [![AndrewCTF/velocity MCP server](https://glama.ai/mcp/servers/AndrewCTF/velocity/badges/score.svg)](https://glama.ai/mcp/servers/AndrewCTF/velocity)
 
@@ -482,21 +482,21 @@ Protocol** server, so an AI agent can interrogate the same warm feeds the globe
 renders without scraping a dozen sites or flooding its own context. Ask "where
 is GPS being jammed right now?" and it answers from the live feed. Full
 architecture + `/api/intel/*` HTTP reference: [`docs/mcp-server.md`](./docs/mcp-server.md).
-It exposes 94 tools over `app.mcp_server` (a representative slice below; run
-`--list-tools` for the full set):
+It lists 25 core tools over `app.mcp_server` by default (a representative slice
+below; run `--list-tools` for the set). `MCP_TOOLSET=full` adds the other 69
+feed tools (DeepState, SatNOGS, FEMA, GLEIF, adsb.lol lookups and more):
 
 | Tool                                  | What it returns                                                                                                                                                                                                       |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_situation`                       | Global summary: aircraft by category, GNSS-degraded count, emergencies, worst jamming cells, vessel/alert counts. The cheap first call.                                                                               |
 | `focus_area(lat,lon,radius_nm)`       | **Loads a region PRIMARY** (dedicated fresh `/v2/point` fetch + ongoing priority refresh, independent of global rate limits) and returns a full bundle: aircraft + density + GPS jamming + vessels + fused anomalies. |
-| `aircraft_density`                    | Grid of cells (count, by category, GNSS-degraded) for an area.                                                                                                                                                        |
 | `gps_jamming`                         | GPSJam-method assessment (ADS-B NACp<8 / NIC<7, 1° bins): flagged cells, severity, affected aircraft. Global or scoped.                                                                                               |
 | `query_aircraft`                      | Filtered query (bbox/centre, category, squawk, callsign, altitude band, emergency / gnss_degraded / on_ground).                                                                                                       |
 | `lookup_aircraft(ident)`              | One aircraft by ICAO24 or callsign + integrity/threat assessment.                                                                                                                                                     |
 | `query_vessels`                       | AIS vessels in an area, classified; `dark_only` for dark-vessel candidates.                                                                                                                                           |
 | `anomalies`                           | Fused report: emergencies, jamming hotspots, dark vessels, alerts + a triage threat level.                                                                                                                            |
 | `detect_deception` / `locate_emitter` | Flag spoofed/co-located tracks; triangulate a jamming source from degraded-integrity aircraft.                                                                                                                        |
-| `whats_changed` / `incident_history`  | Delta since a timestamp; the incident timeline for an area.                                                                                                                                                           |
+| `whats_changed` / `history_diff`      | Delta since your last check; what arrived, left or stayed in a box between two moments.                                                                                                                                                           |
 | `deep_analyze(question, lat?, lon?)`  | Gathers the relevant intel JSON and has a **reasoning model** reason over it (DeepSeek when configured, else a local Ollama model), so heavy analysis stays off the agent's context and only the conclusion returns.  |
 
 Every tool returns compact, bounded JSON (counts, grids, ≤50-item samples), so
@@ -692,7 +692,7 @@ osint/
 
 ```bash
 # from the repo ROOT (running from apps/api makes .env auth resolve → a wall of 401s)
-OSINT_DISABLE_BACKGROUND=1 apps/api/.venv/bin/pytest apps/api -q   # 3332 passed + 21 skipped
+OSINT_DISABLE_BACKGROUND=1 apps/api/.venv/bin/pytest apps/api -q   # 3338 passed + 21 skipped
 pnpm -r test                          # vitest (web, shared)
 pnpm -r typecheck
 bash scripts/verify.sh                # typecheck + lint + web unit + api tests in one shot

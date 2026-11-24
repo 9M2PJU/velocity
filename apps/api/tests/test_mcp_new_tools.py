@@ -26,7 +26,13 @@ _NEW = {"answer", "contact_provenance", "history_diff", "system_doctor"}
 
 
 def _tools() -> dict[str, str]:
-    listed = asyncio.run(mcp.list_tools())
+    from app.config import get_settings  # noqa: PLC0415
+
+    old, get_settings().mcp_toolset = get_settings().mcp_toolset, "full"
+    try:
+        listed = asyncio.run(mcp.list_tools())
+    finally:
+        get_settings().mcp_toolset = old
     return {t.name: (t.description or "") for t in listed}
 
 

@@ -70,7 +70,11 @@ def keyed(monkeypatch: pytest.MonkeyPatch) -> str:
         get_settings.cache_clear()
 
 
-def test_mcp_http_handshake_lists_all_tools(keyed: str) -> None:
+def test_mcp_http_handshake_lists_all_tools(
+    keyed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCP_TOOLSET", "full")
+    get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
         r = c.post("/mcp", json=_init_body(), headers=_AUTH)

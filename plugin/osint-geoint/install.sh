@@ -27,6 +27,7 @@ echo "── Option B — MCP server only (Claude Code CLI) ──────�
 echo "    claude mcp add osint-geoint \\"
 echo "        --env \"PYTHONPATH=$repo/apps/api\" \\"
 echo "        --env \"API_BASE=$api_base\" \\"
+echo "        --env \"MCP_TOOLSET=full\" \\"
 echo "        -- \"$py\" -m app.mcp_server"
 echo
 echo "── Option C — hosted (no local backend; needs a Velocity token) ─────────"
@@ -43,6 +44,7 @@ if [ "${1:-}" = "-y" ] || [ "${INSTALL_RUN:-}" = "1" ]; then
   claude mcp add osint-geoint \
     --env "PYTHONPATH=$repo/apps/api" \
     --env "API_BASE=$api_base" \
+    --env "MCP_TOOLSET=full" \
     -- "$py" -m app.mcp_server
   echo "Done. Verify with:  claude mcp list"
 fi

@@ -49,6 +49,7 @@ Write-Host "== Option B - MCP server only (Claude Code CLI) ====================
 Write-Host "    claude mcp add osint-geoint ``"
 Write-Host "        --env ""PYTHONPATH=$repo\apps\api"" ``"
 Write-Host "        --env ""API_BASE=$apiBase"" ``"
+Write-Host "        --env ""MCP_TOOLSET=full"" ``"
 Write-Host "        ""--"" ""$py"" -m app.mcp_server"
 Write-Host "    (or just re-run this script with -Run, which registers it reliably)"
 Write-Host ""
@@ -76,6 +77,7 @@ if ($Run -or $env:INSTALL_RUN -eq '1') {
         'mcp', 'add', 'osint-geoint',
         '--env', "PYTHONPATH=$repo\apps\api",
         '--env', "API_BASE=$apiBase",
+        '--env', 'MCP_TOOLSET=full',
         '--', $py, '-m', 'app.mcp_server'
     )
     & claude @mcpArgs

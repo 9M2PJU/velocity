@@ -6,7 +6,8 @@
       "cwd": "${user_config.repo_dir}/apps/api",
       "env": {
         "PYTHONPATH": "${user_config.repo_dir}/apps/api",
-        "API_BASE": "${user_config.api_base}"
+        "API_BASE": "${user_config.api_base}",
+        "MCP_TOOLSET": "full"
       }
     }
   }

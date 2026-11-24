@@ -44,7 +44,9 @@ async def main() -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"(vessel seed skipped: {exc})\n")
 
-    params = StdioServerParameters(command=sys.executable, args=["-m", "app.mcp_server"])
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "app.mcp_server"], env={"MCP_TOOLSET": "full"}
+    )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             init = await session.initialize()

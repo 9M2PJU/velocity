@@ -85,8 +85,9 @@ or an explicit bbox (`min_lon,min_lat,max_lon,max_lat`).
 
 ## MCP tools
 
-46 tools — a representative table is in the [README](../README.md#mcp-server--query-the-live-console-from-an-ai-agent);
-run `--list-tools` for the full set. A slice:
+25 core tools by default; `MCP_TOOLSET=full` lists all 94 (the plugin sets it). A
+representative table is in the [README](../README.md#mcp-server--query-the-live-console-from-an-ai-agent);
+run `--list-tools` for the set. A slice (some need `MCP_TOOLSET=full`):
 `get_situation`, `focus_area`, `aircraft_density`, `gps_jamming`,
 `query_aircraft`, `lookup_aircraft`, `query_vessels`, `anomalies`,
 `intel_brief`, `detect_deception`, `locate_emitter`, `area_baseline`,

@@ -50,15 +50,19 @@ def readme() -> str:
 
 
 def test_the_mcp_tool_count_matches_the_registry(readme: str) -> None:
-    """README.md:407 vs the tools actually registered on the server."""
+    """README's MCP paragraph vs the core set and the tools actually registered."""
     from app import mcp_server
 
     registered = len(mcp_server.mcp._tool_manager._tools)  # noqa: SLF001
-    claimed = re.search(r"It exposes (\d+) tools over `app\.mcp_server`", readme)
-    assert claimed, "README lost its 'It exposes N tools over `app.mcp_server`' line"
-    assert int(claimed.group(1)) == registered, (
-        f"README claims {claimed.group(1)} MCP tools, the registry has {registered}. "
-        "Update README.md and test_mcp_http_mount.py's exact-count assertion together."
+    core = re.search(r"It lists (\d+) core tools over `app\.mcp_server`", readme)
+    rest = re.search(r"`MCP_TOOLSET=full` adds the other (\d+)", readme)
+    assert core and rest, "README lost its 'It lists N core tools' / 'adds the other M' lines"
+    assert int(core.group(1)) == len(mcp_server.CORE_TOOLS), (
+        f"README claims {core.group(1)} core tools, CORE_TOOLS has {len(mcp_server.CORE_TOOLS)}"
+    )
+    assert int(core.group(1)) + int(rest.group(1)) == registered, (
+        f"README claims {core.group(1)}+{rest.group(1)} MCP tools, the registry has "
+        f"{registered}. Update README.md and test_mcp_http_mount.py's exact count together."
     )
 
 

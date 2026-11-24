@@ -48,6 +48,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 from starlette.routing import Route
 
 from app.config import get_settings
@@ -91,6 +92,9 @@ async def _audited_call_tool(name: str, arguments: dict[str, Any], **kw: Any) ->
         UserCtx(user_id="mcp", token=""), f"mcp.tool {name}", "mcp", name,
         detail={"args": sorted(arguments or {})},
     )
+    listed = {t.name for t in mcp._tool_manager.list_tools()}
+    if name not in listed and name in {t.name for t in _all_tools()}:
+        raise ToolError(f"{name} is not in this toolset; set MCP_TOOLSET=full to list it")
     return await _dispatch_tool(name, arguments, **kw)
 
 
@@ -451,15 +455,21 @@ mcp.tool = _tool  # type: ignore[method-assign]
 
 @mcp.tool()
 async def get_situation(detail: str = "short") -> dict[str, Any]:
-    """Global situational snapshot — the cheap first call to orient.
+    """Global situational snapshot: the cheap first call to orient.
 
-    Returns total aircraft (airborne/ground, by category), GNSS-degraded count,
-    active emergency squawks, the worst GPS-jamming cells worldwide, tracked
-    vessel counts by category, and recent fusion-alert counts. A few hundred
-    tokens describing the whole planet.
+    Returns aircraft {total, airborne, on_ground, by_category, gnss_degraded,
+    emergencies[], snapshot_age_s}, gps_jamming {cells_flagged, high, medium,
+    worst[]}, vessels {tracked, by_category}, fusion_alerts {recent,
+    by_severity}. Whole planet, no scoping, a few hundred tokens. Read-only,
+    served from the in-memory snapshot; the very first call after a cold start can
+    take up to ~75 s while the backend warms.
 
-    detail='short' (default) trims the jamming/vessel/alert samples to their
-    top few; detail='long' returns the full situation bundle."""
+    Next steps: intel_brief for ranked incidents, focus_area to load a region,
+    answer for named yes/no questions.
+
+    Args:
+        detail: 'short' (default) trims the jamming/vessel/alert samples to their
+            top few; 'long' returns the full bundle."""
     return shape(await _get("/api/intel/situation"), detail)
 
 
@@ -684,28 +694,31 @@ async def focus_area(
     detail: str = "short",
     polygon: list[list[float]] | None = None,
 ) -> dict[str, Any]:
-    """Load a region PRIMARY and return a full intel bundle for it in one call.
+    """Load a region PRIMARY and return its full intel bundle in one call.
 
-    This is the headline tool. It triggers a DEDICATED, always-fresh fetch for
-    just this area (bypassing global rate limits) and registers it for ongoing
-    priority refresh. The bundle contains: fresh aircraft summary + sample,
-    aircraft-density grid, GPS-jamming assessment, vessels, and fused anomalies
+    SIDE EFFECT: triggers a dedicated, always-fresh upstream fetch for the area
+    (bypassing global rate limits) and registers it for ongoing priority refresh,
+    so it keeps costing fetches after the call. Returns aircraft summary + sample,
+    an aircraft-density grid, GPS-jamming assessment, vessels, and fused anomalies
     (emergencies, jamming hotspots, dark vessels, alerts) with a threat level.
+    Use it once an area is worth watching; for a cheap one-off read of an area use
+    anomalies, gps_jamming, query_aircraft or query_vessels, which do not register
+    anything.
 
     Args:
-        lat, lon: centre of the area of interest. Required unless polygon is given,
+        lat, lon: centre of the area, degrees. Required unless polygon is given,
             in which case they are ignored.
-        radius_nm: radius in nautical miles (1–250; default 200).
-        label: optional human name for the AOI (e.g. "Kaliningrad").
-        cell_deg: density grid cell size in degrees (0.1–10; default 1.0).
+        radius_nm: radius in nautical miles (1-250; default 200).
+        label: optional human name for the AOI (<=80 chars, e.g. "Kaliningrad").
+        cell_deg: density grid cell size in degrees (0.1-10; default 1.0).
+        detail: 'short' (default) trims lists to a digest; 'long' is the full bundle.
         polygon: optional irregular region as ONE ring of [lon, lat] pairs (longitude
-            FIRST; 3–500 vertices, closed or open; no holes, no antimeridian crossing).
+            FIRST; 3-500 vertices, closed or open; no holes, no antimeridian crossing).
             Overrides lat/lon/radius_nm: its bounding circle (max 250 nm, else
             polygon_truncated) is loaded PRIMARY and every record outside the ring is
             dropped. Grid cells and jamming hexes are kept by centre point, so use a
             small cell_deg for a small ring. A total the capped samples cannot give for
-            the ring comes back as <name>_in_circle (the bounding circle's figure).
-    """
+            the ring comes back as <name>_in_circle (the bounding circle's figure)."""
     if polygon is None:
         if lat is None or lon is None:
             return {
@@ -808,10 +821,24 @@ async def gps_jamming(
     max_lat: float | None = None,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """GPS/GNSS jamming assessment (GPSJam method: ADS-B NACp<8 / NIC<7 binned
-    into 1° cells). Returns flagged cells ranked by severity, counts of
-    high/medium cells, and a sample of affected aircraft. Omit all coordinates
-    for a global view; otherwise pass a centre or a bbox to scope it."""
+    """GPS/GNSS jamming assessment from ADS-B integrity (GPSJam method: NACp < 8 or
+    NIC < 7, binned into 1-degree cells). Returns {bbox, summary {cells_flagged,
+    high, medium, low, method}, cells[] ranked by severity (lon, lat, total, bad,
+    percent_bad, severity), affected_aircraft_sample[]}. Read-only, from the live
+    snapshot.
+
+    Use for where jamming is and how bad. To estimate where the emitter is use
+    locate_emitter; to tell jamming from manipulated tracks use detect_deception;
+    for linked incidents use intel_brief.
+
+    Args:
+        lat, lon, radius_nm: circle scope (radius_nm default 500, 1-5000). lat AND lon must
+        both be given; if only one is, the scope silently becomes global.
+    min_lon, min_lat, max_lon, max_lat: bbox in degrees, all four required
+        (min < max, else 422); overrides the circle.
+        Omit all coordinates for a global view.
+        detail: 'short' (default) keeps the first 5 items of each list with a
+        `<list>_total` count; 'long' returns the full payload."""
     data = await _get(
         "/api/intel/jamming",
         {
@@ -843,12 +870,28 @@ async def query_aircraft(
     limit: int = 50,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Filtered aircraft query against the live snapshot. Returns matched_total
-    + a capped list of compact records.
+    """Filtered aircraft search over the live global ADS-B snapshot, in memory, read-only.
+    Returns {matched_total, returned, truncated, aircraft[]}; each record has icao24,
+    callsign, category, type, lon, lat, alt_m, speed_ms,
+    track_deg, squawk, on_ground, nac_p, nic, gnss_degraded.
 
-    category ∈ airliner|private|helicopter|glider|military|emergency.
-    Combine with area (centre or bbox), squawk, callsign_contains, altitude
-    band (metres), emergency / gnss_degraded / on_ground booleans. limit ≤200."""
+    Use to list/filter many aircraft (by area, category, squawk, callsign, altitude,
+    emergency or GNSS state). For ONE known aircraft with registration, route/ETA and
+    a threat assessment use lookup_aircraft; for its history use aircraft_dossier.
+
+    Args:
+        lat, lon, radius_nm: circle scope; radius default 200, 1-2000 (both lat and
+            lon needed, else the filter is global).
+        min_lon, min_lat, max_lon, max_lat: bbox in degrees, all four required.
+        category: airliner | private | helicopter | glider | military | emergency.
+        squawk: exact transponder code, e.g. '7700'.
+        callsign_contains: case-insensitive callsign substring.
+        min_alt_m, max_alt_m: altitude band in metres (geometric, else barometric);
+            aircraft with no altitude are excluded when either is set.
+        emergency, gnss_degraded, on_ground: true/false filters; omit to ignore.
+        limit: max records returned (default 50, capped at 200); matched_total is
+            still the true count.
+        detail: 'short' (default) keeps the first 5 records; 'long' returns `limit`."""
     data = await _get(
         "/api/intel/aircraft",
         {
@@ -867,9 +910,18 @@ async def query_aircraft(
 
 @mcp.tool()
 async def lookup_aircraft(ident: str) -> dict[str, Any]:
-    """Look up one aircraft by ICAO24 hex (exact) or callsign (substring).
-    Returns its current state, registration, an integrity/threat assessment,
-    and the latest server-held fix."""
+    """Look up ONE aircraft in the live snapshot by ICAO24 hex (exact) or callsign
+    (substring; first match, an exact hex wins). Returns {found, aircraft (compact
+    record), registration, source, assessment ('nominal', GNSS-degraded, or
+    EMERGENCY squawk), route (departure/destination and, when moving, distance and
+    ETA from adsbdb), time_utc, server_track_point}; {found: false} if it is not in
+    the snapshot. Read-only; may make one adsbdb lookup for the route.
+
+    Use when you already have an identifier. To search by area/category/squawk use
+    query_aircraft; for the track and pattern-of-life use aircraft_dossier.
+
+    Args:
+        ident: 6-char ICAO24 hex (e.g. 'a1b2c3') or a callsign / callsign fragment."""
     # quote(): ident is agent-supplied free text going into a URL path —
     # escape it so "x/../y" style values cannot re-route the request.
     return await _get(f"/api/intel/aircraft/{quote(ident, safe='')}")
@@ -888,9 +940,26 @@ async def query_vessels(
     limit: int = 50,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Vessels (AIS) in an area, classified (cargo/tanker/fishing/passenger/
-    military/sailing/pleasure/tug). dark_only=True returns only dark-vessel
-    candidates (moving with no static identity). Scoped by centre or bbox."""
+    """Vessels (AIS) from the live store, classified and filterable. Returns
+    {matched_total, returned, truncated, by_category, vessels[]}; each vessel has
+    mmsi, name, category (cargo|tanker|fishing|passenger|military|sailing|pleasure|
+    tug|sar|other), lon, lat, sog, cog, ship_type, dark_candidate, age_s. Read-only,
+    from the keyless AIS union, which is densest over Northern Europe; sparse
+    results elsewhere mean thin coverage, not empty seas.
+
+    dark_only=True keeps only dark-vessel candidates (no name and no ship type, a
+    heuristic). For ONE vessel's behaviour use vessel_dossier; for per-strait counts
+    use maritime_chokepoints.
+
+    Args:
+        lat, lon, radius_nm: circle scope (radius_nm default 500, 1-5000). lat AND lon must
+        both be given; if only one is, the scope silently becomes global.
+    min_lon, min_lat, max_lon, max_lat: bbox in degrees, all four required
+        (min < max, else 422); overrides the circle.
+        dark_only: only dark-vessel candidates (default false).
+        limit: max vessels returned (default 50, capped at 200).
+        detail: 'short' (default) keeps the first 5 items of each list with a
+        `<list>_total` count; 'long' returns the full payload."""
     data = await _get(
         "/api/intel/vessels",
         {
@@ -914,9 +983,24 @@ async def anomalies(
     max_lat: float | None = None,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Fused anomaly report for an area (or global if no coords): emergency
-    aircraft, GPS-jamming hotspots, dark-vessel candidates, recent fusion
-    alerts, plus a triage threat_level (low|elevated|high) and score."""
+    """Fused anomaly report for an area or the globe: emergency aircraft
+    (emergency squawks), GPS-jamming hotspots, dark-vessel candidates and
+    recent fusion alerts. Returns {threat_level (low|elevated|high), score,
+    coverage_confidence, emergency_aircraft[], jamming_hotspots[],
+    jamming_summary, dark_vessel_candidates[], fusion_alerts[]}. Read-only, from
+    live in-memory feeds; does NOT register the area for refresh.
+
+    Use for a quick triage number. For cross-domain linked incidents with
+    narrative and evidence use intel_brief; for the jamming cells alone use
+    gps_jamming; to load and keep refreshing a region use focus_area.
+
+    Args:
+        lat, lon, radius_nm: circle scope (radius_nm default 500, 1-5000). lat AND lon must
+        both be given; if only one is, the scope silently becomes global.
+    min_lon, min_lat, max_lon, max_lat: bbox in degrees, all four required
+        (min < max, else 422); overrides the circle.
+        detail: 'short' (default) keeps the first 5 items of each list with a
+        `<list>_total` count; 'long' returns the full payload."""
     data = await _get(
         "/api/intel/anomalies",
         {
@@ -941,18 +1025,31 @@ async def intel_brief(
     window_hours: float = 6.0,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Cross-domain INCIDENT brief — the headline analytic tool.
+    """Ranked, cited cross-domain INCIDENTS: the headline analytic tool.
 
-    Fuses the raw layers into ranked, cited INCIDENTS instead of returning
-    signals you have to correlate yourself. An incident is a CONVERGENCE: signals
-    within ``link_km`` across >=2 domains (GPS-jamming, dark/AIS-off vessels,
-    military air, AIS gaps, emergencies, geocoded events, quakes) — or a single
-    critical/high signal. Each incident carries a rule-based narrative, a
-    threat_level, the contributing evidence (with IDs), and recommended follow-up
-    queries. Omit coordinates for a global brief; pass a centre+radius or bbox to
-    scope it. Start here, then drill into an incident's centroid with
-    query_vessels / gps_jamming / deep_analyze.
-    """
+    Fuses GPS-jamming, dark/AIS-off vessels, military air, AIS gaps, emergencies,
+    geocoded events and quakes. An incident is signals within link_km across >=2
+    domains, or one critical/high signal. Returns {generated_at, scope
+    (global|area), top_threat_level (low|elevated|high), coverage_confidence,
+    incident_count, by_level, incidents[]}; each incident has id, threat_level,
+    score, domains, centroid, a rule-based narrative, evidence (with refs such as
+    ICAO24/MMSI, tagged measured or inferred) and recommended follow-ups.
+    Read-only, computed from live in-memory feeds.
+
+    Start here after get_situation; drill into an incident's centroid with
+    query_vessels, gps_jamming, query_aircraft or deep_analyze. For only what moved
+    since last time use whats_changed; for a timeline of one window use
+    set MCP_TOOLSET=full (incident_history).
+
+    Args:
+        lat, lon, radius_nm: circle scope (radius_nm default 500, 1-5000). lat AND lon must
+        both be given; if only one is, the scope silently becomes global.
+    min_lon, min_lat, max_lon, max_lat: bbox in degrees, all four required
+        (min < max, else 422); overrides the circle.
+        link_km: convergence distance in km (default 50, 1-500).
+        window_hours: signal recency window in hours (default 6, 0.25-72).
+        detail: 'short' (default) keeps the first 5 items of each list with a
+        `<list>_total` count; 'long' returns the full payload."""
     data = await _get(
         "/api/intel/brief",
         {
@@ -972,11 +1069,18 @@ async def detect_deception(
     radius_nm: float = 500.0,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Denial & deception — "am I being fed?". Flags MANIPULATED tracks distinct
-    from jamming: AIS duplicate-MMSI (one identity, two hulls) and impossible
-    teleports; ADS-B GPS spoofing (many aircraft snapped to one false position)
-    and kinematic position-injection. Run before trusting a feed in a contested
-    area. Omit coords for global."""
+    """Denial and deception sweep ("am I being fed?"): flags MANIPULATED tracks, which
+    is different from jamming. AIS duplicate-MMSI (one identity, two hulls) and
+    impossible teleports; ADS-B GPS spoofing (many aircraft snapped to one false
+    position) and kinematic position injection. Read-only, from live in-memory
+    feeds. Run before trusting a feed in a contested area; for signal degradation
+    rather than manipulation use gps_jamming.
+
+    Args:
+        lat, lon: centre in degrees; both or neither (neither = global).
+        radius_nm: radius in nautical miles (default 500, 1-5000).
+        detail: 'short' (default) trims lists to a digest; 'long' returns the full
+            report."""
     data = await _get(
         "/api/intel/deception", {"lat": lat, "lon": lon, "radius_nm": radius_nm}
     )
@@ -990,10 +1094,19 @@ async def locate_emitter(
     radius_nm: float = 500.0,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Estimate a GPS jammer/spoofer LOCATION from the degraded-ADS-B footprint
-    (severity-weighted centroid + CEP + confidence). Turns "jamming somewhere
-    here" into "emitter ~here ±N km". Footprint-centroid estimate (~tens of km),
-    not RF direction-finding — stated in the response. Scope with lat/lon."""
+    """Estimate where a GPS jammer/spoofer is, from the degraded-ADS-B footprint
+    (severity-weighted centroid, CEP and a confidence). A footprint-centroid
+    estimate good to tens of km, NOT RF direction-finding; the response says so.
+    Read-only. Needs an area: a call without lat+lon fails with 422 because a global
+    estimate is meaningless.
+
+    Use after gps_jamming shows a cluster. For the cells themselves use gps_jamming.
+
+    Args:
+        lat, lon: centre of the area to analyse, degrees (both required).
+        radius_nm: radius in nautical miles (default 500, 1-5000).
+        detail: 'short' (default) trims lists to a digest; 'long' returns the full
+            estimate."""
     data = await _get(
         "/api/intel/emitter", {"lat": lat, "lon": lon, "radius_nm": radius_nm}
     )
@@ -1025,14 +1138,22 @@ async def whats_changed(
     radius_nm: float = 500.0,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Standing watch — what CHANGED since the last check, not the full picture.
+    """Standing watch: incidents that are NEW, ESCALATED, DE-ESCALATED or RESOLVED
+    since the last check, not the full picture. Returns {top_threat_level,
+    incident_count, by_level, changes {new[], escalated[], deescalated[],
+    resolved[], steady, active, had_baseline}}.
 
-    Returns incidents that are NEW, ESCALATED, DE-ESCALATED, or RESOLVED. Global
-    (no coords) reflects the background watch loop (recomputed ~every 60s); an
-    AOI (lat/lon) diffs against YOUR previous whats_changed call for that area,
-    so you can poll one region and be told only what moved. Use this to monitor
-    instead of re-reading the whole brief each time.
-    """
+    Global (no coords): reflects the background watch loop (recomputed about every
+    60 s); read-only. AOI (lat+lon): WRITES a fresh snapshot for that area and
+    diffs it against YOUR previous whats_changed call for the same area, so the
+    first AOI call has no baseline and each call moves the baseline. Poll one
+    region to be told only what moved; use intel_brief for the whole picture.
+
+    Args:
+        lat, lon: centre of the AOI in degrees; both or neither (neither = global).
+        radius_nm: AOI radius in nautical miles (default 500, 1-5000).
+        detail: 'short' (default) keeps the first 5 items of each list with
+            `<list>_total` counts; 'long' returns the full payload."""
     data = await _get(
         "/api/intel/watch", {"lat": lat, "lon": lon, "radius_nm": radius_nm}
     )
@@ -1149,17 +1270,37 @@ async def incident_history(
 async def vessel_dossier(mmsi: int | str, detail: str = "short") -> dict[str, Any]:
     """Pattern-of-life dossier for one vessel (MMSI): recent track, AIS gaps,
     derived speed profile (loiter / transit / loiter-then-dash), area covered,
-    which live incidents it appears in, and a behaviour assessment. The track is
-    the store's ~1h retention window."""
+    resolved identity (aliases, IMO), which live incidents it appears in, and a
+    behaviour assessment. Read-only; built from the live store (about 1 h) merged
+    with the position archive. Returns {found: false} when no fix exists. The
+    profile is inferred from track shape, not a stated mission.
+
+    Use for one known vessel; to find vessels use query_vessels; for raw archived
+    positions use track_history.
+
+    Args:
+        mmsi: 9-digit MMSI as int or string.
+        detail: 'short' (default) trims long arrays to a digest; 'long' returns the
+            full dossier."""
     # MMSI is numeric; agents pass it as an int or a string — accept both.
     return shape(await _get(f"/api/intel/dossier/vessel/{quote(str(mmsi), safe='')}"), detail)
 
 
 @mcp.tool()
 async def aircraft_dossier(ident: str, detail: str = "short") -> dict[str, Any]:
-    """Pattern-of-life dossier for one aircraft (ICAO24 hex or callsign): recent
-    track, gaps, derived speed profile, GNSS-integrity, emergency/military flags,
-    and which live incidents it appears in."""
+    """Pattern-of-life dossier for ONE aircraft: recent track statistics, position
+    gaps, derived speed profile, GNSS-integrity, emergency/military flags and the
+    live incidents it appears in, plus an assessment. Read-only; built from the live
+    store merged with the position archive. Returns {found: false} when no fix is
+    known.
+
+    Use for behaviour of a known aircraft. For just its current state use
+    lookup_aircraft; for the raw archived positions use track_history.
+
+    Args:
+        ident: ICAO24 hex or callsign.
+        detail: 'short' (default) trims long arrays to a digest; 'long' returns the
+            full dossier."""
     return shape(await _get(f"/api/intel/dossier/aircraft/{quote(ident, safe='')}"), detail)
 
 
@@ -1185,8 +1326,17 @@ async def data_sources() -> dict[str, Any]:
 
 @mcp.tool()
 async def disaster_alerts(detail: str = "short") -> dict[str, Any]:
-    """GDACS severity-scored global disasters (earthquake/cyclone/flood/volcano/
-    drought/wildfire), each Green/Orange/Red by modelled impact."""
+    """GDACS severity-scored global disasters (earthquake, cyclone, flood, volcano,
+    drought, wildfire) from gdacs.org. Returns a GeoJSON FeatureCollection of
+    Points; properties: event_type, alert (green|orange|red by modelled impact),
+    name, country, from, to, severity, url. Cached 10 min; read-only, keyless.
+
+    Use to see what natural hazards are active worldwide and how serious GDACS
+    rates them. For aviation weather or other hazard feeds, set MCP_TOOLSET=full.
+
+    Args:
+        detail: 'short' (default) keeps the first 5 events with `features_total`;
+            'long' returns all."""
     return shape(await _get("/api/hazards/gdacs"), detail)
 
 
@@ -1213,14 +1363,30 @@ async def volcanoes(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def radiation(detail: str = "short") -> dict[str, Any]:
-    """Recent Safecast crowd radiation measurements (value + unit + location) —
-    a nuclear-incident detection layer."""
+    """Most recent Safecast crowd-sourced radiation measurements worldwide (newest
+    1000 by capture time). Returns a GeoJSON FeatureCollection of Points;
+    properties: value, unit (as reported), captured_at,
+    device. Cached 10 min; read-only, keyless.
+    Coverage is wherever volunteers measure, so absence is not "no radiation".
+    For Ukrainian monitoring stations use
+    deepstate_radiation_stations.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/hazards/radiation"), detail)
 
 
 @mcp.tool()
 async def relief_disasters(detail: str = "short") -> dict[str, Any]:
-    """ReliefWeb active humanitarian disasters, geocoded to the affected country."""
+    """ReliefWeb current humanitarian disasters, placed at the affected country's
+    location. Returns a GeoJSON FeatureCollection; properties: name, status,
+    disaster_type, country, date (created). Cached 15 min; read-only.
+    CAVEAT from the route: the ReliefWeb v1 API it calls is decommissioned
+    upstream, so unless an approved appname is configured this returns an empty
+    collection with degraded=true and a note, not "no disasters".
+    Alternatives: disaster_alerts (GDACS, global, severity-scored) and
+    fema_disasters (US declarations).
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/hazards/reliefweb"), detail)
 
 
@@ -1233,14 +1399,35 @@ async def air_quality(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def marine_buoys(detail: str = "short") -> dict[str, Any]:
-    """NDBC marine buoy observations — wave height, wind, pressure, water temp."""
+    """Latest NOAA NDBC buoy and coastal-station observations. Returns a GeoJSON
+    FeatureCollection of Points; properties: station, wave_height_m,
+    wind_speed_ms, wind_dir_deg, pressure_hpa, air_temp_c, water_temp_c (null
+    where the station reports "MM"). Cached 15 min; read-only, keyless.
+    Use for sea state and weather at sea. For ships use query_vessels; for
+    strait congestion maritime_chokepoints; for upper-air balloons
+    weather_sondes.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/maritime/buoys"), detail)
 
 
 @mcp.tool()
 async def maritime_chokepoints(detail: str = "short") -> dict[str, Any]:
-    """Vessel congestion at named straits (Hormuz/Suez/Malacca/Bosphorus/…),
-    derived live from the AIS union: vessel + stationary counts per chokepoint."""
+    """Live vessel congestion at named straits (Hormuz, Suez, Bab-el-Mandeb,
+    Bosphorus, Malacca, Panama, Gibraltar, Dover, Danish Straits, Taiwan Strait,
+    ...), derived in-process from the live AIS union with no extra upstream. Returns
+    a GeoJSON FeatureCollection of Points at each strait's centre; properties:
+    name, vessels (count in the strait box), stationary (speed under 1 kn),
+    congestion (normal < 25 <= elevated < 60 <= high vessels). Cached 60 s;
+    read-only. Counts are only as good as AIS coverage there.
+
+    Use for current congestion. For a verdict against this deployment's own history
+    ("is the strait moving traffic?") use answer; for individual ships use
+    query_vessels.
+
+    Args:
+        detail: 'short' (default) keeps the first 5 features with `features_total`;
+            'long' returns every strait."""
     return shape(await _get("/api/maritime/chokepoints"), detail)
 
 
@@ -1260,8 +1447,15 @@ async def power_plants(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def aviation_sigmet(detail: str = "short") -> dict[str, Any]:
-    """AIRMET/SIGMET hazard polygons (turbulence, icing, IFR, volcanic ash,
-    convective) constraining the aircraft layer."""
+    """Active AIRMET/SIGMET hazard polygons from aviationweather.gov (turbulence,
+    icing, IFR, volcanic ash, convective). Returns a GeoJSON FeatureCollection of
+    Polygon features; properties: hazard, severity, advisory_type, from, to
+    (validity window as published). Multi-polygon advisories are split into one
+    feature per ring. Cached 10 min; read-only, keyless.
+    Use to see what weather constrains flying in an area; for airport ground
+    stops/delays use nas_status.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/aviation/sigmet"), detail)
 
 
@@ -1270,8 +1464,17 @@ async def aviation_sigmet(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def travel_advisories(detail: str = "short") -> dict[str, Any]:
-    """Official country-level travel advisories pooled from US State, UK FCDO,
-    and Australia Smartraveller — each country's highest reported level."""
+    """Government travel advisories pooled from three official feeds: US State
+    Dept, UK FCDO and Australia Smartraveller. Returns {items[], sources[],
+    unavailable}; one item per country PER SOURCE (not merged) with country, iso3
+    (null if unmatched), level (integer 1-4: 4 = do not travel), source, title,
+    link, updated_utc. unavailable=true only if all three feeds failed. Cached
+    30 min; read-only, keyless.
+    Take the max level across items for a country's worst rating. Advisory
+    levels are government judgments, not measured risk; compare displacement and
+    climate_anomalies for other country context.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/advisories"), detail)
 
 
@@ -1291,8 +1494,18 @@ async def nas_status(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def climate_anomalies(detail: str = "short") -> dict[str, Any]:
-    """Temperature/precipitation anomalies (vs. a 5-year same-window baseline)
-    over conflict-dense country centroids."""
+    """Temperature and precipitation anomalies over conflict-dense countries, from
+    the Open-Meteo ERA5 archive. Returns a GeoJSON FeatureCollection of country
+    centroid Points (top 25 countries by armed-conflict events in the last 72 h,
+    or a static chronic-conflict list when that feed is thin/down, flagged by
+    `degraded`). Properties: iso3, anomaly_c (last 30 days mean temp minus the
+    mean of the same window in each of the previous 5 years), precip_pct_of_normal
+    (null when the baseline total is 0), window_days, baseline. Cached 12 h;
+    read-only, keyless.
+    Use as context for unrest, crop or displacement questions; it is not a
+    weather forecast (see space_weather, aviation_sigmet for other hazards).
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/climate/anomalies"), detail)
 
 
@@ -1304,8 +1517,17 @@ async def markets_snapshot(detail: str = "short") -> dict[str, Any]:
 
 @mcp.tool()
 async def market_stress(detail: str = "short") -> dict[str, Any]:
-    """Composite market-stress score from equity drawdown, gold/oil moves, USD
-    flight-to-safety, and BTC drawdown."""
+    """Composite 0-100 market-stress score (higher = more stress) with its parts.
+    Returns {score, components[], degraded, asof_utc}; each component has key,
+    value, normalized, weight, inputs. Components: equity_drawdown (S&P 500 vs
+    30-day high), vix_level, gold_move and oil_move (5-day %), usd_flight (EUR
+    and JPY crosses), btc_drawdown. Weights are renormalized over the components
+    that could be fetched; degraded=true means some are missing. If every source
+    is down it returns score 0 with degraded=true, which is NO SIGNAL, not calm.
+    Sources are keyless (Stooq/FRED/CoinGecko); read-only.
+    For the raw quotes behind it use markets_snapshot.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/markets/stress"), detail)
 
 
@@ -1340,13 +1562,23 @@ async def track_history(
     to_ts: float | None = None,
     detail: str = "short",
 ) -> dict[str, Any]:
-    """Historical position track for ONE entity (GET /api/history/track).
+    """Archived position track for ONE aircraft or vessel over a time window
+    (where was this tail/MMSI). Read-only, from the owned position archive, so it
+    reaches past the live store. Returns {tracks: [at most one track]} with up to
+    5000 positions; empty when the archive has nothing for that id and window.
 
-    id is 'aircraft:<icao24hex>' / 'vessel:<mmsi>', or a bare id whose shape is
-    unambiguous (6-char ICAO24 hex or 9-digit MMSI) — the route infers the
-    kind from it. from_ts/to_ts are unix seconds (default: the last hour). A
-    id the route can't resolve returns its 422 message as-is (e.g. ambiguous
-    shape — pass a 'kind:id' prefix)."""
+    Use for a known identity over time. For the live pattern-of-life assessment of
+    one entity use aircraft_dossier or vessel_dossier; for everything that moved in
+    a box use history_diff.
+
+    Args:
+        id: 'aircraft:<icao24hex>' or 'vessel:<mmsi>', or a bare id whose shape is
+            unambiguous (6-char ICAO24 hex or 9-digit MMSI); anything else returns a
+            422 explaining to add the 'kind:' prefix.
+        from_ts, to_ts: window bounds as unix epoch seconds. Defaults: to_ts = now,
+            from_ts = now minus one hour.
+        detail: 'short' (default) trims long arrays to a digest; 'long' returns the
+            full track."""
     data = await _get("/api/history/track", {"id": id, "from_ts": from_ts, "to_ts": to_ts})
     return shape(data, detail)
 
@@ -1366,16 +1598,31 @@ async def create_watch_rule(
     mmsi: str | None = None,
     callsign: str | None = None,
 ) -> dict[str, Any]:
-    """Create a standing watch rule (POST /api/alerts/rules).
+    """Create a standing watch rule that the background evaluator checks
+    continuously. WRITES: persists a rule for the calling identity and returns it
+    (with its id). Use list_watch_rules to avoid duplicates and delete_watch_rule to
+    remove one; for a one-off check use anomalies or whats_changed instead.
 
-    A rule needs a gate: either an identity pin (icao24/mmsi/callsign — follows
-    that one entity globally, no AOI required) or a complete AOI (lat, lon;
-    radius_nm defaults to 50 nm if omitted). kinds filters which signal kinds
-    fire it — jamming/dark_vessel/military_air/military_vessel/incident/quake/
-    fire/ais_gap/rendezvous/loiter (omit for all). channel is
-    'inapp'|'discord'|'webhook' ('discord'/'webhook' require sink_url). The
-    route validates and 400/422s on a bad gate, channel, sink_url, or kind —
-    this wrapper does not re-validate, it passes the error through."""
+    A rule needs a gate: either an identity pin (icao24, mmsi or callsign: follows
+    that one entity globally, no AOI needed) or a complete AOI (lat and lon, with
+    radius_nm defaulting to 50). The route validates and returns 400/422 on a bad
+    gate, channel, sink_url or kind; this wrapper passes the error through.
+
+    Args:
+        label: rule name, 1-120 chars.
+        lat, lon: AOI centre in degrees (lat -90..90, lon -180..180).
+        radius_nm: AOI radius in nautical miles (> 0, up to 5000; default 50).
+        kinds: signal kinds that fire it: jamming, dark_vessel, military_air,
+            military_vessel, incident, quake, fire, ais_gap, rendezvous, loiter.
+            Omit for all.
+        min_severity: minimum severity to fire, 1-5 (default 1).
+        channel: 'inapp' (default), 'discord', 'webhook' or 'ntfy'. The last three
+            require sink_url.
+        sink_url: delivery URL for discord/webhook/ntfy (ntfy: must end in a topic,
+            e.g. https://ntfy.sh/my-topic). Must be a PUBLIC host; loopback, private
+            and link-local addresses are refused with 422.
+        enabled: whether the rule is active (default true).
+        icao24, mmsi, callsign: identity pins (<=32 chars, stored lower-case)."""
     body = {
         "label": label,
         "lat": lat,
@@ -1395,13 +1642,32 @@ async def create_watch_rule(
 
 @mcp.tool()
 async def list_watch_rules(detail: str = "short") -> dict[str, Any]:
-    """List your standing watch rules (GET /api/alerts/rules)."""
+    """List your standing watch rules. Read-only; returns {"result": [rule, ...]}
+    scoped to the calling identity. Each rule has id, label, lat, lon, radius_nm,
+    kinds, min_severity, channel, sink_url, enabled, icao24, mmsi, callsign,
+    created_at.
+
+    Call before create_watch_rule (avoid duplicates) and to get the rule id that
+    delete_watch_rule needs. This lists configuration, not firings or alerts.
+
+    Args:
+        detail: 'short' (default) keeps the first 5 rules with a `result_total`
+            count; 'long' returns every rule."""
     return shape(await _get("/api/alerts/rules"), detail)
 
 
 @mcp.tool()
 async def delete_watch_rule(rule_id: str) -> dict[str, Any]:
-    """Delete a standing watch rule by id (DELETE /api/alerts/rules/{rule_id})."""
+    """Delete one standing watch rule by id. WRITES and is irreversible: the rule
+    is removed and cannot be restored (recreate it with
+    create_watch_rule). Returns {"ok": true} on success, or an error such as
+    {"error": "backend_<status>"} when the backend rejects it.
+
+    Get ids from list_watch_rules. There is no update tool: to change a rule,
+    delete it and create a new one.
+
+    Args:
+        rule_id: the rule's id string exactly as returned by list_watch_rules."""
     return await _delete(f"/api/alerts/rules/{quote(rule_id, safe='')}")
 
 
@@ -1420,26 +1686,30 @@ async def propose_action(
     params: dict[str, Any] | None = None,
     confidence: float = 0.0,
 ) -> dict[str, Any]:
-    """Queue a governed action for the operator to approve (POST /api/actions/proposals).
+    """Queue a governed action for the operator to approve. This does NOT run the
+    action: it only writes a pending proposal (expires after 15 minutes) that the
+    operator approves or rejects in the console; approval is not available from
+    this toolset (set MCP_TOOLSET=full for the approve/reject tools). Returns
+    {id, name, operator_only}. Use list_proposals to see what is pending.
 
-    This does NOT run the action. `name` is one of the registered actions
-    (GET /api/actions lists them and their params): flag_entity,
-    promote_incident, nominate_target, add_watch, writeback. `params` is that
-    action's own param object — validated here, so a malformed proposal is
-    rejected now rather than at approval time. `confidence` (0-1) is your own
-    reported confidence and is recorded with the proposal.
+    Args:
+        name: a registered action: flag_entity (params target_id, note, severity
+            1-5), promote_incident (target_id, title, note), nominate_target
+            (target_id, priority 1-5, note), add_watch (target_id, label, lat, lon,
+            radius_nm, kinds, min_severity), or writeback.
+        params: that action's own param object. Validated now, so a malformed
+            proposal is rejected immediately rather than at approval time.
+        confidence: your own confidence in the proposal, 0-1 (default 0); recorded
+            with it.
 
-    `writeback` writes a record OUT to a system the operator runs (an
-    allow-listed HTTP endpoint, or a Foundry sql connection) and is
-    operator-only: send `dry_run: true` first, which validates the target and
-    the SSRF policy without sending anything.
+    `writeback` sends a record OUT to a system the operator runs (an allow-listed
+    HTTP endpoint or a Foundry sql connection) and is operator-only: send
+    `dry_run: true` first, which validates the target and the SSRF policy without
+    sending anything.
 
-    Multi-user deployments: this server authenticates with an INTERNAL token
-    that is deliberately never a user (apps/api/CLAUDE.md, Auth), so on a
-    Supabase deployment these four tools answer 401 by design — a write-back
-    has to be attributable to a person, and the internal token is not one. They
-    are for the single-operator box, where the operator IS the one user.
-    """
+    Multi-user (Supabase) deployments: this server uses an internal token that is
+    never a user, so propose_action and list_proposals answer 401 by design; they
+    are for the single-operator box."""
     return await _post(
         "/api/actions/proposals",
         {"name": name, "params": params or {}, "confidence": confidence},
@@ -1448,9 +1718,13 @@ async def propose_action(
 
 @mcp.tool()
 async def list_proposals() -> dict[str, Any]:
-    """Pending action proposals awaiting operator approval, oldest first
-    (GET /api/actions/proposals). 401 on a multi-user deployment by design —
-    see propose_action."""
+    """List pending action proposals awaiting operator approval, oldest first.
+    Read-only. Returns {"result": [proposal, ...]} where each has id, name, params,
+    confidence and created time; proposals older than 15 minutes are not shown.
+
+    Use after propose_action to check whether it is still pending. It does not show
+    approved, rejected or expired proposals. On multi-user deployments it answers 401
+    by design, see propose_action."""
     return await _get("/api/actions/proposals")
 
 
@@ -1506,23 +1780,30 @@ async def deep_analyze(
     model: str | None = None,
     tier: str = "reason",
 ) -> dict[str, Any]:
-    """Have a reasoning model reason deeply over the live intel.
+    """Have a reasoning model judge the live intel and return only its conclusion.
 
-    Gathers the relevant data (global situation, plus a focused area bundle +
-    jamming + anomalies when lat/lon given) and feeds it to a real reasoning
-    model — DeepSeek (``deepseek-reasoner``) when configured, else a local
-    Ollama model. Heavy reasoning runs off-context; only the conclusion enters
-    the agent's context. Falls back to returning the raw structured data
-    (analysis=null) if no LLM backend is reachable.
+    Gathers the global situation plus an intel brief (and, when lat+lon are given, a
+    focus_area bundle, which REGISTERS that area for priority refresh), then sends
+    that JSON to the first LLM that answers: MiniMax-M3 via NVIDIA NIM when
+    MINIMAX_API_KEY or NVIDIA_API_KEY is set (reason tier only), then DeepSeek when
+    its key is set, then the local engine (Ollama, llama.cpp or vLLM). The local
+    engine goes first when local mode is on. With a cloud key set, the gathered intel
+    leaves the box to that provider. Slow and costly: waits up to 90 s (reason) or
+    60 s (fast). Returns
+    {analysis, model, backend, focused_on, data_summary}; if no LLM is reachable,
+    analysis is null and the gathered structured data comes back in `data` instead.
+
+    Use after intel_brief has surfaced something worth judging, not as a first call;
+    for plain data use the other tools, which are read-only and fast.
 
     Args:
-        question: what to analyse (e.g. "Is there coordinated GPS jamming near
-            the Baltic, and which aircraft are affected?").
-        lat, lon, radius_nm: optional area to focus on (loaded PRIMARY).
-        model: optional Ollama model override used only on the Ollama fallback.
-        tier: ``reason`` (deepseek-reasoner, default — judgement) or ``fast``
-            (deepseek-chat — quicker, shallower).
-    """
+        question: what to analyse, e.g. "Is there coordinated GPS jamming near the
+            Baltic, and which aircraft are affected?".
+        lat, lon: optional focus centre in degrees (both or neither); omit for global.
+        radius_nm: focus radius in nautical miles (default 250).
+        model: local model name, used only on the local fallback.
+        tier: 'reason' (default: MiniMax-M3 or deepseek-reasoner, judgement) or
+            'fast' (skips MiniMax; deepseek-chat, quicker and shallower)."""
     import json as _json
 
     from app import llm  # noqa: PLC0415
@@ -1666,19 +1947,23 @@ async def aoi_imagery(
 
 @mcp.tool()
 async def answer(question_id: str = "") -> dict[str, Any]:
-    """Named questions answered with a verdict, its rule, and the evidence age.
+    """Named questions answered with a VERDICT instead of data to interpret.
 
-    The one call that returns a CONCLUSION rather than data to interpret. Each
-    answer carries `verdict` (open / reduced / closed / unknown), `threshold`
-    (the rule that produced it, in words), `data_lag_s` (how old the newest
-    evidence is), and `stale`.
+    Read-only. Each answer has id, question, verdict (open | reduced | closed |
+    unknown), threshold (the rule in words), as_of, data_lag_s, confidence, detail,
+    inputs and `stale`. Registered questions are aircraft-coverage plus one
+    traffic-flow question per maritime chokepoint. Counts come from this
+    deployment's own recorded history, so they describe what it can see.
 
-    Two contracts worth relaying to a user verbatim rather than paraphrasing:
-    `unknown` is a real answer and its `detail` says why we cannot answer yet,
-    and `data_lag_s` of null means NO EVIDENCE WAS OBSERVED - never "fresh".
-    Report `stale` alongside any verdict you quote.
+    Relay two contracts verbatim: `unknown` is a real answer and `detail` says why;
+    and data_lag_s null means NO EVIDENCE WAS OBSERVED, never "fresh". Always report
+    `stale` next to a verdict. For live vessel counts per strait use
+    maritime_chokepoints; for a raw situation use get_situation.
 
-    Omit question_id to list every registered question."""
+    Args:
+        question_id: id of one question (take it from the list call). Omit to list
+            every registered question with its current verdict; an unknown id returns
+            a 404 error."""
     if question_id:
         return await _get(f"/api/answers/{question_id}")
     return await _get("/api/answers")
@@ -1711,16 +1996,25 @@ async def history_diff(
     window_sec: int = 600,
     kind: str | None = None,
 ) -> dict[str, Any]:
-    """What changed inside a box between two moments: arrived, departed, stayed.
+    """What changed inside a lat/lon box between two moments in the archived
+    position history: which aircraft/vessels ARRIVED, DEPARTED or STAYED.
+    Read-only; answers from the owned position archive, so any still-retained past
+    window works, not only the present. Returns {bbox, kind, window_a, window_b,
+    counts {a, b, arrived, departed, stayed}, arrived[], departed[], stayed[],
+    recorded}; rows are {id, t, lon, lat}, newest first, at most 500 per list.
 
-    Answers from OWNED history, so it works for any past window still retained
-    rather than only the present instant. `at_a` and `at_b` are epoch seconds
-    (at_b defaults to now); each is widened by `window_sec` because a stored
-    position is a sample rather than a continuous truth.
+    `recorded: false` means the archive held nothing for that box and window, which
+    is NOT the same as "nothing changed"; never report it as a quiet period. For one
+    entity's own path use track_history; for the live picture use intel_brief.
 
-    `recorded: false` means nothing was in the archive for that box and window -
-    which is NOT the same as "nothing changed". Do not report an empty archive
-    as a quiet period."""
+    Args:
+        lamin, lamax: south and north bounds, degrees (-90..90).
+        lomin, lomax: west and east bounds, degrees (-180..180).
+        at_a: centre of the earlier window, unix epoch seconds.
+        at_b: centre of the later window, epoch seconds (default: now).
+        window_sec: half-width of each window in seconds (default 600, 60-86400);
+            positions are samples, so a single instant mostly answers "nobody".
+        kind: 'aircraft' or 'vessel'; omit for both."""
     params: dict[str, Any] = {
         "lamin": lamin,
         "lomin": lomin,
@@ -1738,13 +2032,16 @@ async def history_diff(
 
 @mcp.tool()
 async def system_doctor() -> dict[str, Any]:
-    """What is configured, what is missing, and the exact line that fixes it.
+    """Report what is configured, what is missing, and the exact KEY=value line that
+    fixes it. Read-only; reports only whether each setting is populated, never its
+    value. Returns {as_of, required_missing (always 0), optional_not_configured,
+    configured[], problems[]}; each problem has capability, state, detail (what you
+    lose) and fix.
 
-    Use this when a layer looks empty before concluding the world is quiet: a
-    blank layer is far more often an unconfigured optional source than an
-    absence of activity. Every capability listed is optional - the console runs
-    keyless - so a long `problems` list is not a fault list. Never report a
-    missing optional key as a defect."""
+    Use when a layer looks empty, before concluding the world is quiet: a blank
+    layer is far more often an unconfigured optional source than no activity. Every
+    capability listed is optional (the console runs keyless), so a long `problems`
+    list is not a fault list; never report a missing optional key as a defect."""
     return await _get("/api/status/doctor")
 
 
@@ -1753,19 +2050,42 @@ async def system_doctor() -> dict[str, Any]:
 
 @mcp.tool()
 async def ukraine_alerts(detail: str = "short") -> dict[str, Any]:
-    """Live air-raid alert status across Ukraine's 25 oblasts (alerts.com.ua)."""
+    """Current air-raid alert status per Ukrainian region (25: oblasts plus Kyiv city) from
+    alerts.com.ua. Returns a GeoJSON FeatureCollection of Points at fixed oblast
+    centroids (not alert polygons); properties: name (Ukrainian), alert (bool,
+    true = alert active), changed (timestamp of last change when given). Cached
+    30 s; read-only, keyless.
+    Use for live warning status. For front-line events use deepstate_war_news,
+    for fire hotspots deepstate_firms.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/alerts/ukraine"), detail)
 
 
 @mcp.tool()
 async def deepstate_firms(detail: str = "short") -> dict[str, Any]:
-    """FIRMS fire hotspots within the Ukrainian theater (DeepState)."""
+    """Fire hotspots inside the Ukrainian theater from DeepStateMap's FIRMS
+    relay (deepstatemap.live). Returns a GeoJSON FeatureCollection of Points;
+    properties: kind='ds_fire', updated_at, weight (third value of the upstream
+    [lat, lon, weight] triple). Cached 10 min; read-only, keyless.
+    Use for burn/strike signatures in Ukraine specifically. For US wildfire burn
+    AREAS use fire_perimeters; for Ukraine radiation sensors use
+    deepstate_radiation_stations.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/conflict/deepstate-firms"), detail)
 
 
 @mcp.tool()
 async def deepstate_radiation_stations(detail: str = "short") -> dict[str, Any]:
-    """Live radiation monitoring stations in Ukraine (DeepState, ~565 stations)."""
+    """Radiation monitoring stations in Ukraine from DeepStateMap
+    (deepstatemap.live). Returns a GeoJSON FeatureCollection of Points;
+    properties: name, value (the reading), unit (defaults to uSv/h when the
+    upstream omits it), updated. Cached 10 min; read-only, keyless.
+    Use for sensor readings near Ukrainian nuclear sites/front lines. For global
+    crowd-sourced Safecast measurements use radiation instead.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/conflict/deepstate-radiation"), detail)
 
 
@@ -1785,20 +2105,43 @@ async def radio_reports(minutes: int = 10, detail: str = "short") -> dict[str, A
 
 @mcp.tool()
 async def deepstate_war_news(detail: str = "short") -> dict[str, Any]:
-    """Geolocated war-news events from the DeepState map."""
+    """Geolocated war-news entries from the DeepStateMap public history feed,
+    newest first (up to 200). Each Point's location is the map pin embedded in the
+    entry's description link; entries without one are dropped. Properties:
+    title (markup stripped, <=300 chars), date, when, source='DeepStateMap'.
+    Cached 10 min; read-only, keyless.
+    Use for front-line events in Ukraine; for article-level news search across
+    the world use gdelt_articles, for assembled stories news_brief.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/conflict/deepstate-news"), detail)
 
 
 @mcp.tool()
 async def satnogs_observations(detail: str = "short") -> dict[str, Any]:
-    """Recent satellite downlink observations from the SatNOGS ground station
-    network — real decoded telemetry from space."""
+    """The 50 most recent SatNOGS Network satellite observations. Returns a GeoJSON
+    FeatureCollection whose Points sit at the RECEIVING STATION, not the
+    satellite; properties: norad_cat_id, satellite, station, status, start, end,
+    frequency (downlink low), mode. Cached 5 min; read-only, keyless.
+    Use for recent decoded passes; stations alone are satnogs_ground_stations,
+    per-satellite frequencies are satnogs_transmitters, LoRa packets are
+    tinygs_packets.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/space/satnogs/observations"), detail)
 
 
 @mcp.tool()
 async def satnogs_ground_stations(detail: str = "short") -> dict[str, Any]:
-    """Map of active SatNOGS ground stations worldwide."""
+    """Active SatNOGS Network ground stations (amateur satellite receivers; the
+    upstream is queried with status=2). Returns a GeoJSON FeatureCollection of Points; properties:
+    name, altitude, min_horizon, observations (count), status. Cached 1 h;
+    read-only, keyless.
+    Use for WHERE receivers are. For what they recently heard use
+    satnogs_observations; for which satellite frequencies exist use
+    satnogs_transmitters; for HF receivers use kiwisdr_stations.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/space/satnogs/stations"), detail)
 
 
@@ -1814,14 +2157,28 @@ async def satnogs_transmitters(satellite: int = 0, detail: str = "short") -> dic
 
 @mcp.tool()
 async def weather_sondes(detail: str = "short") -> dict[str, Any]:
-    """Live weather balloon (radiosonde) positions worldwide from SondeHub."""
+    """Live radiosonde (weather balloon) positions worldwide from SondeHub.
+    Returns a GeoJSON FeatureCollection of Points; properties: type,
+    frequency, alt, temp, humidity, pressure, vel_v (vertical velocity), heading,
+    datetime. Cached 2 min; read-only, keyless.
+    Use for balloon flights and upper-air readings; sea-surface readings are
+    marine_buoys, solar/geomagnetic conditions are space_weather.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/space/sondes"), detail)
 
 
 @mcp.tool()
 async def cisa_kev(detail: str = "short") -> dict[str, Any]:
-    """CISA Known Exploited Vulnerabilities catalog — what's actively being
-    exploited in the wild right now."""
+    """CISA Known Exploited Vulnerabilities catalog (CVEs confirmed exploited in the
+    wild). Returns {title, count, catalog_version, date_released,
+    vulnerabilities[<=500]}; each entry has cve, vendor, product, name,
+    date_added, due_date (federal remediation deadline), action, ransomware
+    (known ransomware use). Pulled from cisa.gov, cached 1 h; read-only, keyless.
+    Use for "what is being exploited"; for the exposed services of one IP use
+    shodan_ip.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/cyber/kev"), detail)
 
 
@@ -1834,20 +2191,44 @@ async def shodan_ip(ip: str) -> dict[str, Any]:
 
 @mcp.tool()
 async def fema_disasters(detail: str = "short") -> dict[str, Any]:
-    """Recent FEMA disaster declarations across US states and territories."""
+    """Recent FEMA disaster declarations (OpenFEMA), newest first, latest 100.
+    Returns a GeoJSON FeatureCollection of Points placed at the STATE/territory
+    centroid, not the incident site. Properties: name (declaration title), state,
+    type (incident type), declaration_type, date. Cached 1 h; read-only, keyless.
+    US only. For global humanitarian disasters use relief_disasters, for
+    severity-scored global events (quake/cyclone/flood) use disaster_alerts.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/alerts/fema"), detail)
 
 
 @mcp.tool()
 async def spc_storm_reports(detail: str = "short") -> dict[str, Any]:
-    """Today's SPC severe weather reports — tornado, wind, and hail events."""
+    """Today's NOAA Storm Prediction Center local storm reports (tornado, wind,
+    hail) from spc.noaa.gov today.csv. Returns a GeoJSON FeatureCollection of
+    Points; properties: time (as published), event (the raw F-scale/speed/size
+    column; the tornado/wind/hail category is not a separate field), location,
+    county, state. Cached 10 min; read-only, keyless. US only, today's file only.
+    For official warnings and delays use nas_status (aviation) and disaster_alerts
+    (global).
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/alerts/spc-storms"), detail)
 
 
 @mcp.tool()
 async def osm_military_objects(bbox: str, detail: str = "short") -> dict[str, Any]:
-    """Military objects from OpenStreetMap via Overpass API. bbox =
-    south,west,north,east."""
+    """Military-tagged OpenStreetMap objects inside a bounding box (Overpass
+    query for any `military=*` tag, nodes/ways/relations). Returns a GeoJSON
+    FeatureCollection of Points (ways/relations at their centre); properties:
+    name, military (tag value, e.g. airfield, barracks), landuse, operator,
+    osm_type. Cached 24 h per bbox; read-only, keyless; the Overpass query has a
+    25 s timeout.
+    bbox: REQUIRED string 'lon_min,lat_min,lon_max,lat_max' (west,south,east,
+    north in degrees, NOT south-first); an empty value gives an empty
+    collection and an invalid/inverted box a backend_400 error. Keep boxes small.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/osm/military", {"bbox": bbox}), detail)
 
 
@@ -1871,25 +2252,48 @@ async def mineral_sites(
 
 @mcp.tool()
 async def gleif_lookup(q: str) -> dict[str, Any]:
-    """Look up a company's Legal Entity Identifier (LEI) via the GLEIF API."""
+    """Look up a legal entity in the GLEIF LEI register by name (fulltext filter).
+    Returns {count, results[<=20]}, each {lei, name, jurisdiction, status,
+    category, registration}. Cached 1 h; read-only, keyless.
+    q: company name, max 200 chars. Gives corporate identity and
+    registration status only, not ownership or sanctions data. For court
+    records on a party use courtlistener_search."""
     return await _get("/api/legal/gleif", {"q": q})
 
 
 @mcp.tool()
 async def courtlistener_search(q: str) -> dict[str, Any]:
-    """Search US court opinions on CourtListener."""
+    """Full-text search of US court opinions on CourtListener.
+    Returns {count (upstream total), results[<=50]}, each {id, case_name, court,
+    date_filed, snippet (<=300 chars), absolute_url}. On upstream failure returns
+    an empty list with degraded=true and a note. Cached 1 h; read-only, keyless.
+    q: search text, max 200 chars. Opinions only (not dockets or filings). For
+    company identity and registration use gleif_lookup."""
     return await _get("/api/legal/courtlistener", {"q": q})
 
 
 @mcp.tool()
 async def unhcr_refugees(year: int = 2024) -> dict[str, Any]:
-    """UNHCR refugee/IDP population figures by country."""
+    """UNHCR population statistics by origin/asylum country pair for one year.
+    Returns {year, count, populations[<=500]}, each {country_origin,
+    country_origin_iso, country_asylum, country_asylum_iso, refugees,
+    asylum_seekers, idps, stateless, total}. Pulled from api.unhcr.org, cached
+    24 h; read-only, keyless.
+    year: 2000-2030, default 2024 (out of range returns a backend_422 error; a
+    year not yet published may come back empty). Compare displacement, which
+    gives OCHA HAPI latest-period IDP/refugee totals per country."""
     return await _get("/api/displacement/unhcr", {"year": year})
 
 
 @mcp.tool()
 async def worldpop(iso3: str = "") -> dict[str, Any]:
-    """WorldPop population grid datasets metadata. Filter by ISO3 country."""
+    """WorldPop population-grid dataset metadata (hub.worldpop.org, wpgp series).
+    Returns {count, datasets[<=100]}, each {id, title, iso3, popyear,
+    description (<=200 chars), files}. Metadata and file links only: no raster
+    is downloaded. Cached 24 h; read-only, keyless.
+    iso3: 3-letter country code (e.g. 'UKR'), upper-cased by the route; empty
+    (default) lists the unfiltered catalogue, capped at 100. For displaced
+    populations use displacement or unhcr_refugees."""
     params: dict[str, Any] = {}
     if iso3:
         params["iso3"] = iso3
@@ -1898,7 +2302,12 @@ async def worldpop(iso3: str = "") -> dict[str, Any]:
 
 @mcp.tool()
 async def hdx_datasets(q: str = "ukraine") -> dict[str, Any]:
-    """Search humanitarian datasets on HDX (data.humdata.org)."""
+    """Search humanitarian dataset metadata on HDX (data.humdata.org, CKAN
+    package_search). Returns {count (total hits), datasets[<=50]}, each {id,
+    name, title, organization, updated, num_resources}. Metadata only: no
+    resource files or rows are downloaded. Cached 1 h; read-only, keyless.
+    q: search text, default 'ukraine', max 100 chars. For figures already
+    parsed, use displacement (OCHA HAPI) or unhcr_refugees."""
     return await _get("/api/humanitarian/hdx", {"q": q})
 
 
@@ -1916,7 +2325,17 @@ async def adsb_by_registration(reg: str) -> dict[str, Any]:
 
 @mcp.tool()
 async def adsb_by_callsign(cs: str) -> dict[str, Any]:
-    """Live aircraft by callsign (e.g. 'UAL123')."""
+    """Live aircraft matched by callsign (e.g. 'UAL123') through the adsb.lol v2
+    /callsign lookup; the first of adsb.lol / adsb.fi / airplanes.live to answer
+    HTTP 200 is used. Returns a GeoJSON FeatureCollection with one Feature per
+    matching aircraft that has a position (properties: icao24, callsign,
+    registration, type, on_ground, velocity_ms, track_deg, baro_alt_m, geo_alt_m,
+    squawk, emergency, nac_p, nic). Cached 15 s; read-only, keyless.
+    cs: 1-12 letters/digits, case-insensitive; anything else returns a backend_400 error.
+    Use for one known flight number. For partial callsigns or area/category
+    filters use query_aircraft(callsign_contains=...); for hex or callsign plus a
+    threat assessment use lookup_aircraft; for hex/tail use adsb_by_hex /
+    adsb_by_registration."""
     return await _get(f"/api/adsb/callsign/{quote(cs, safe='')}")
 
 
@@ -1934,25 +2353,55 @@ async def adsb_ladd() -> dict[str, Any]:
 
 @mcp.tool()
 async def adsb_pia() -> dict[str, Any]:
-    """Aircraft using Privacy ICAO Address (PIA) — randomized hex codes."""
+    """Live aircraft broadcasting a Privacy ICAO Address (PIA, a randomized hex
+    code instead of the airframe's real one). Takes no parameters. Polls all
+    adsb.lol-compatible hosts concurrently and de-duplicates by hex, then returns
+    a GeoJSON FeatureCollection (same aircraft properties as adsb_by_callsign:
+    icao24, callsign, type, altitude, velocity_ms, squawk, ...). Not digested, so
+    the whole set comes back. Cached 30 s; read-only, keyless.
+    Compare adsb_ladd (FAA LADD-listed aircraft) and query_aircraft for
+    general filtering."""
     return await _get("/api/adsb/pia")
 
 
 @mcp.tool()
 async def fr24_search(q: str) -> dict[str, Any]:
-    """FlightRadar24 unauthed search — aircraft, airports, flights."""
+    """Search FlightRadar24's unauthenticated web search for aircraft, airports and
+    flights matching free text. Returns {count, results[<=20]}, each result {id, name, type, match,
+    detail}; on upstream failure an empty results list with degraded=true and a
+    note. Cached 5 min; read-only, unofficial endpoint, no key.
+    q: search text, max 32 chars. This is a name/identifier search, not a
+    position feed: for live positions use adsb_by_callsign / adsb_by_registration
+    / query_aircraft."""
     return await _get("/api/adsb/fr24/search", {"q": q})
 
 
 @mcp.tool()
 async def gdelt_articles(q: str = "conflict") -> dict[str, Any]:
-    """GDELT DOC 2 API — article-level search across global news."""
+    """Article-level search over global news via the GDELT DOC 2 API (list mode).
+    Returns {count, articles[<=50]}, each {title, url, source (domain),
+    language, seendate, socialimage, tone}. GDELT rate-limits to one request per
+    5 s; when throttled you get count 0 with a note, which is NOT "no coverage".
+    Cached 5 min; read-only, keyless.
+    q: search text, default 'conflict', max 200 chars. Use it to find articles on
+    a topic; news_brief is the pre-assembled daily digest, news_analysis the
+    debiased cross-outlet analysis, fact_check judges one claim."""
     return await _get("/api/events/gdelt-doc", {"q": q})
 
 
 @mcp.tool()
 async def telegram_channel(channel: str = "intelslava") -> dict[str, Any]:
-    """Scrape recent messages from a Telegram OSINT channel."""
+    """Recent public posts from an allow-listed Telegram OSINT channel, scraped from
+    the t.me/s web preview (no account). Returns {channel, count, messages[<=20],
+    url}; each message {text (<=500 chars), url (permalink), datetime, views}.
+    Photo-only posts are skipped. Cached 2 min; read-only, keyless.
+    channel: default 'intelslava'. Allowed: PikudHaOref_all, intelslava,
+    warmonitors, clashreport, sentdefender, middleeast_spectator, Faytuks,
+    Osinttechnical, war_monitor, AuroraIntel, DDGeopolitics, UkraineNow,
+    Ukr_G_M, idf_telegram, Rybar, grey_zone, SputnikInt, Tass_agency,
+    insiderpaper; anything else returns a backend_400 error. Several are
+    state-aligned (e.g. Rybar, grey_zone, SputnikInt, Tass_agency, idf_telegram):
+    treat as claims, not facts. For vetted articles use gdelt_articles."""
     return await _get("/api/news/telegram", {"channel": channel})
 
 
@@ -1969,14 +2418,25 @@ async def source_catalog(category: str = "") -> dict[str, Any]:
 
 @mcp.tool()
 async def splat_search(q: str = "gaussian splat") -> dict[str, Any]:
-    """Search Sketchfab for downloadable 3D Gaussian Splat models."""
+    """Search Sketchfab for DOWNLOADABLE 3D models matching free text (aimed at
+    Gaussian splats); returns up to 24. Returns {count, results[]}, each {uid,
+    name, uri, viewerUrl, thumbnails (first image url), user, license, faceCount,
+    vertexCount, publishedAt}. Cached 1 h; read-only, keyless; on failure an empty
+    list with degraded=true and a note.
+    q: search text, default 'gaussian splat', max 100 chars. Finds models only,
+    it does not download or render them; for imagery of a place use
+    esri_wayback or aoi_imagery."""
     return await _get("/api/splats/search", {"q": q})
 
 
 @mcp.tool()
 async def esri_wayback() -> dict[str, Any]:
-    """ESRI Wayback time-travel manifest — every historical imagery version
-    since 2014."""
+    """ESRI World Imagery Wayback manifest: the catalogue of historical imagery
+    versions back to 2014. Takes no parameters. Returns {source, description,
+    tile_url (a {z}/{y}/{x} template), info (the raw ArcGIS MapServer JSON)}.
+    It is a catalogue of versions, not images of a place. Cached 24 h; read-only,
+    keyless.
+    For before/after imagery at a specific location and dates use aoi_imagery."""
     return await _get("/api/imagery/wayback")
 
 
@@ -1989,13 +2449,32 @@ async def ms_global_buildings() -> dict[str, Any]:
 
 @mcp.tool()
 async def kiwisdr_stations(detail: str = "short") -> dict[str, Any]:
-    """Map of public KiwiSDR software-defined radio receivers worldwide."""
+    """Public KiwiSDR web-SDR receivers worldwide, from a plain-HTTP mirror of the
+    kiwisdr.com list (rx.linkfanel.net; the route turns it off if
+    KIWISDR_ALLOW_HTTP=0). Returns a GeoJSON FeatureCollection of Points;
+    properties: name, url, bands, users, users_max, antenna.
+    Cached 1 h; read-only, keyless; on failure an empty collection with
+    degraded=true and a note.
+    Use to find a receiver near a region to listen to HF. For decoded amateur
+    transmissions use radio_reports; for satellite ground stations use
+    satnogs_ground_stations.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/sdr/kiwisdr"), detail)
 
 
 @mcp.tool()
 async def tinygs_packets(detail: str = "short") -> dict[str, Any]:
-    """Recent LoRa satellite packets from the tinyGS community network."""
+    """Recent LoRa satellite packets reported by the tinyGS community ground
+    network (api.tinygs.com). Returns {count, packets[<=100]} with id, satellite,
+    station, rssi, snr, frequency, timestamp; there is NO position, so it is a
+    list, not a map layer. The upstream accepts connections and then hangs, so on
+    timeout you get count 0 plus a note, which is NOT "no packets". Cached 5 min;
+    read-only, keyless.
+    Use for LoRa satellite activity; for SatNOGS decoded observations use
+    satnogs_observations.
+    detail='short' (default) keeps the first 5 items of each list with a
+    `<list>_total` count; detail='long' returns the full payload."""
     return shape(await _get("/api/space/tinygs"), detail)
 
 
@@ -2062,6 +2541,55 @@ async def maritime_satellite_positions(
     present one as a tracked, identified vessel. bbox = lon0,lat0,lon1,lat1
     (optional). `count` is the true total even when the list is trimmed."""
     return shape(await _get("/api/maritime/satellite", {"bbox": bbox}), detail)
+
+
+# ── default toolset + annotations ─────────────────────────────────────────────
+# 94 tools is more than an agent can choose between, so MCP_TOOLSET=core (the
+# default) lists these 25 and refuses the rest; MCP_TOOLSET=full lists all.
+CORE_TOOLS = frozenset({
+    "get_situation", "intel_brief", "focus_area", "anomalies", "whats_changed",
+    "history_diff", "track_history", "deep_analyze", "answer",
+    "query_aircraft", "lookup_aircraft", "aircraft_dossier", "gps_jamming",
+    "detect_deception", "locate_emitter",
+    "query_vessels", "vessel_dossier", "maritime_chokepoints", "disaster_alerts",
+    "create_watch_rule", "list_watch_rules", "delete_watch_rule",
+    "propose_action", "list_proposals", "system_doctor",
+})
+# Tools that change state; every other tool only reads. focus_area,
+# deep_analyze and whats_changed(lat, lon) re-scope priority refresh or move a
+# baseline, which is bookkeeping, not data loss, so they are not destructive.
+def _w(destructive: bool, idempotent: bool) -> ToolAnnotations:
+    return ToolAnnotations(
+        readOnlyHint=False, destructiveHint=destructive, idempotentHint=idempotent
+    )
+
+
+_WRITES = {
+    "create_watch_rule": _w(False, False),
+    "delete_watch_rule": _w(True, True),
+    "propose_action": _w(False, False),
+    "approve_proposal": _w(True, False),
+    "reject_proposal": _w(True, True),
+    "focus_area": _w(False, True),
+    "deep_analyze": _w(False, False),
+    "whats_changed": _w(False, False),
+}
+for _tool in mcp._tool_manager.list_tools():
+    _tool.annotations = _WRITES.get(_tool.name, ToolAnnotations(readOnlyHint=True))
+_missing = CORE_TOOLS - {t.name for t in mcp._tool_manager.list_tools()}
+assert not _missing, f"CORE_TOOLS names missing tools: {_missing}"
+
+_all_tools = mcp._tool_manager.list_tools
+
+
+def _listed_tools() -> list[Any]:
+    tools = _all_tools()
+    if get_settings().mcp_toolset.strip().lower() == "full":
+        return tools
+    return [t for t in tools if t.name in CORE_TOOLS]
+
+
+mcp._tool_manager.list_tools = _listed_tools  # type: ignore[method-assign]
 
 
 def main() -> None:
