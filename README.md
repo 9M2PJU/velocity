@@ -7,6 +7,7 @@ sees, so you can rewind to any past moment. No API keys, no account.
 [![Version](https://img.shields.io/github/v/release/AndrewCTF/velocity?label=release&color=blue)](https://github.com/AndrewCTF/velocity/releases/latest)
 [![Tests](https://img.shields.io/badge/tests-3332%20passing-brightgreen.svg)](#tests)
 [![No keys required](https://img.shields.io/badge/API%20keys-optional-success.svg)](#what-it-pulls-in)
+[![AndrewCTF/velocity MCP server](https://glama.ai/mcp/servers/AndrewCTF/velocity/badges/score.svg)](https://glama.ai/mcp/servers/AndrewCTF/velocity)
 
 <p align="center">
   <img src="docs/media/hero-timelapse.gif" alt="Eight hours of aircraft over Europe on 22 October 2026, replayed from the app's own archive as amber dots on a dark globe" width="900">
