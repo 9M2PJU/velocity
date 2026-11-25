@@ -45,6 +45,9 @@ _UA = (
 # the ones that still hit it rather than pretending the picture is complete.
 ROW_CAP = 1500
 
+# `pos_source` tag for a row FR24 received through a satellite ADS-B receiver.
+POS_SOURCE_SATELLITE = "satellite_adsb"
+
 # The world in 30x30 degree boxes, skipping the polar caps (no traffic worth a
 # request above 75 degrees). 12 x 5 = 60 boxes; the busiest of them (Europe, the
 # US east coast) is what the cap bites on, and those are split again.
@@ -81,9 +84,7 @@ def world_grid(step: float = 30.0) -> list[tuple[float, float, float, float]]:
     return boxes
 
 
-def _overlaps(
-    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
-) -> bool:
+def _overlaps(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
     an, aw, as_, ae = a
     bn, bw, bs, be = b
     return not (as_ >= bn or an <= bs or aw >= be or ae <= bw)
@@ -142,6 +143,14 @@ def parse_feed(payload: dict[str, Any], now: float | None = None) -> list[dict[s
             ac["track"] = float(row[3])
         if len(row) > 6 and row[6]:
             ac["squawk"] = str(row[6]).strip()
+        # Index 7 is the receiver id. FR24 names its space-based ADS-B
+        # receivers `F-SAT<n>` (measured 2026-11-24: F-SAT2/5/6/7, every one an
+        # oceanic or remote cruise contact). Anonymous callers are served a
+        # subset of those (~93 of ~910 worldwide that day, the same count from a
+        # 15 or 30 degree grid, so a finer grid does not unlock more). Kept as
+        # a tag so the UI can say WHY a mid-ocean aircraft has a position.
+        if len(row) > 7 and str(row[7] or "").upper().startswith("F-SAT"):
+            ac["pos_source"] = POS_SOURCE_SATELLITE
         out.append(ac)
     return out
 
@@ -211,4 +220,43 @@ async def fetch_world(concurrency: int = 6) -> tuple[list[dict[str, Any]], dict[
 
         await asyncio.gather(*(one(b) for b in boxes))
 
-    return list(best.values()), {"boxes": len(boxes), "saturated": saturated}
+    # A full pull can come back EMPTY (upstream down, every box failed); that
+    # must not count as "every satellite contact left the subset".
+    kept = retain_satellite(best) if best else 0
+    return list(best.values()), {"boxes": len(boxes), "saturated": saturated, "sat_kept": kept}
+
+
+# Satellite contacts FR24 served us on an earlier pull: hex -> (fix, pos_epoch).
+# The anonymous subset ROTATES (measured 2026-11-24: 112-118 per pull, 131
+# distinct over six pulls 15 s apart), so a contact that drops out of it is
+# still flying; it is re-served at its last fix, aged honestly, until the same
+# 900 s cap the union applies to every live tier. Ground-receiver rows are not
+# retained: their coverage is not rotating, a gap there means the aircraft left.
+SAT_MAX_AGE_S = 900.0
+_SAT_FIXES: dict[str, tuple[dict[str, Any], float]] = {}
+
+
+def retain_satellite(best: dict[str, dict[str, Any]], now: float | None = None) -> int:
+    """Record this pull's satellite rows and add back, into `best`, retained ones
+    this pull did not carry. Returns how many were added back."""
+    now = time.time() if now is None else now
+    for h, a in best.items():
+        if a.get("pos_source") == POS_SOURCE_SATELLITE:
+            epoch = float(a.get("_seen_at", now)) - float(a.get("seen_pos", 1e9))
+            _SAT_FIXES[h] = (a, epoch)
+        else:
+            # Back in ground-receiver range: the retained satellite fix is now
+            # OLDER than what the union has, and re-serving it later would fly
+            # the aircraft backwards along its track.
+            _SAT_FIXES.pop(h, None)
+    kept = 0
+    for h, (a, epoch) in list(_SAT_FIXES.items()):
+        age = now - epoch
+        if age > SAT_MAX_AGE_S:
+            del _SAT_FIXES[h]
+            continue
+        if h in best:
+            continue
+        best[h] = {**a, "seen_pos": max(0.0, age), "_seen_at": now}
+        kept += 1
+    return kept

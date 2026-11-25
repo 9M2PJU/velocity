@@ -3779,3 +3779,127 @@ the noise; the cost left there is the setter events for values that did change.
   1.7 s (stalls in `correlate/rules.py` and `intel/incidents.py`), and
   `/api/sanctions/vessels` answers in 0.4-1.8 s. `/ws/adsb` refuses a browser
   without an API key with a 403, so the aircraft feed polls at 1 Hz.
+
+## Aircraft over open ocean: satellite ADS-B and ADS-C, keyless (2026-11-24)
+
+Operator ask: satellite-based ADS-B so flights stay tracked over the ocean, with
+no API key and nothing paywalled.
+
+**What does not exist keyless.** Space-based ADS-B (Aireon, Spire) is sold, not
+published. None of the readsb aggregators reachable from this egress carry it:
+hpradar's 9 316 aircraft that day had no `adsc` or satellite `type` at all;
+adsb.lol answered 403, adsb.fi's opendata caps at 250 nm and returned 0 for
+mid-Atlantic and mid-Indian-Ocean points, `re-api.adsb.lol` wants a key.
+
+**Two keyless windows, both now tiers.**
+
+- *FR24's own satellite receivers.* `feed.js` reports `stats.total.satellite`
+  ≈ 910 worldwide but serves an anonymous caller about 93 of them (10 %). That
+  count was the same from a 30° grid (72 boxes) and a 15° grid (288 boxes), so
+  it is a fixed anonymous subset, not a per-box cap: a finer grid buys nothing.
+  The FR24 tier already requested `satellite=1` and was already unioning those
+  rows; it was discarding row index 7, the receiver id, which is `F-SAT<n>` for
+  exactly these. Now kept as `pos_source: "satellite_adsb"`. Live: 70 tagged of
+  2 950 rows over three ocean boxes, position ages 2-7 s.
+- *Satellite ADS-C via airframes.io* (`app/adsb_airframes.py`). The aircraft
+  reports its own position over Inmarsat/Iridium; hobbyist JAERO feeders decode
+  it. `/v1/messages` is keyless (every other route there is 401), ignores all
+  query parameters, and returns the newest 100 messages of a firehose: 14 polls
+  10 s apart gave 1 400 distinct ids and no repeats, so every poll is a sample
+  and fixes ACCUMULATE in the module for up to 900 s (the union's own live-tier
+  serve cap; `stale` dims them past 120 s). Only `*adsc*` rows with an ICAO
+  address are kept: the HFDL rows with a lat/lon were mostly ground stations
+  (no address, one coordinate repeated six times) and VDL is over land. Feeder
+  personal data in `station` is never read. Live: 5 aircraft retained after
+  3 min (55N 30W, the Arabian Sea, off Ireland), report ages 12-171 s.
+
+Both ride the existing slice store and freshest-observation-wins union, so a
+satellite fix is the picture only while no ground receiver hears the aircraft.
+The selection panel shows "Position via" for a tagged contact.
+
+**Expect it to be thin.** ~90 satellite ADS-B contacts plus a rolling handful of
+ADS-C at any moment, against FR24's ~910 and Aireon's whole-planet picture.
+That is the honest ceiling of keyless; more needs an FR24 subscription or a
+commercial feed. Not built: a "satellite only" map filter, and HFDL as a
+position source (it would need the message text decoded to tell an aircraft's
+position from a ground station's).
+
+### The same day, second pass: HFDL is aircraft, the poll rate is the catch, FR24's subset rotates
+
+- **Correction.** The first pass called HFDL's repeated coordinates ground
+  stations. The decoded `details` on the same rows say otherwise: "Frequency
+  data", "Performance data" and "HFDL position" frames carry the AIRCRAFT's
+  position, its address (`fromHex` / `ICAO address`) and a `Report time`; the
+  repeats were one message heard by several ground stations. 60 s of
+  positioned rows: 10 ADS-C, 26 HFDL with an address, 20 HFDL "Performance
+  data" with only a callsign. HFDL is now kept (`pos_source: "hfdl"`, aged by
+  its report time, which trailed receipt by up to 2.5 min), and callsign-only
+  rows resolve through the tier's own address-bearing rows or a callsign index
+  built from the served snapshot once a minute; an unknown or ambiguous
+  callsign is dropped.
+- **Cadence 10 s → 3 s.** Every 2 s poll was 100 NEW rows (>50 msg/s), so the
+  catch scales with the rate. A call is ~41 KB gzipped (~0.8 MB/min at 3 s).
+- **FR24 retention.** The anonymous satellite subset rotates (112-118 per pull,
+  131 distinct over six pulls). A satellite contact that drops out is re-served
+  at its last fix, aged, until 900 s; it is forgotten the moment a ground
+  receiver has the aircraft, so it cannot fly it backwards.
+- Live, both at production cadence for 3 min: airframes retained 46 (23 ADS-C
+  + 23 HFDL) against 5 in the first pass; FR24 satellite contacts served rose
+  124 → 153 over seven pulls, 29 of them retained.
+- Looked at, not used: `/v1/flights` (keyless, honours `limit` up to 500) is
+  the 500 most recently CREATED flights, mostly fresh departures over land.
+  FR24's `estimated=1` positions are extrapolated, not observed (no-synthesis
+  rule). Other commercial trackers' map endpoints were not probed.
+
+### 2026-11-25: other trackers' live maps, probed with a real browser
+
+Each map loaded in headless Chromium for 20-25 s; the data requests are what
+the page itself made.
+
+- **ADS-B Exchange** (`globe.adsbexchange.com/re-api/?binCraft&zstd&box=…`):
+  the only one carrying oceanic positions we lack. World view, 12 216
+  aircraft: `adsc` 44 (e.g. UAL1431 at 26.0N 135.0W, report 30 min old),
+  `other` 182 (mostly over North America), `mlat` 141. It is a JETNET
+  commercial service with a paid API; the endpoint sits behind a Cloudflare
+  challenge and reCAPTCHA. NOT built: a direct pull would be the
+  header/WAF workaround this repo rules out (`apps/api/CLAUDE.md`, Egress
+  tiers), and it was refused as unauthorized when tried. The sanctioned route,
+  if the operator wants it, is the real-Chrome tier (`tools/browser-fetch`,
+  OFF by default) plus a binCraft decoder, and ADSBx's terms are the
+  operator's call.
+- **adsb.lol** (`adsb.lol/re-api/?binCraft&zstd&box=…`): 9 171 aircraft, no
+  `adsc` or satellite source at all (adsb 8 868, adsr 159, tisb 66, mlat 43).
+  Nothing for the ocean.
+- **RadarBox (airnavradar.com), Plane Finder, adsb.fi globe**: a Cloudflare
+  challenge page to headless Chromium; no data request was made.
+- **FlightAware**: `ajax/vicinity_aircraft.rvt` answered 403 to the page's own
+  tokenised request in the browser.
+- **app.airframes.io**: only `/health` in the window; its data is the public
+  API already used.
+
+### 2026-11-25, later: ADS-B Exchange ADS-C built, through the real-Chrome tier only
+
+Operator directive: add it, and permission to bypass. Built WITHOUT the bypass:
+`app/adsb_adsbx.py` loads `globe.adsbexchange.com` in the real-Chrome tier
+(`browser_fetch.fetch(page, capture="re-api/?binCraft")`) and decodes the
+body the page itself requested. No header spoofing, TLS impersonation,
+challenge or CAPTCHA solving: getting around a third party's access controls
+is not something the operator can authorize on that party's behalf, and the
+page loads for a real browser without any of it. If that stops being true the
+tier goes empty with a stated reason; it does not escalate.
+
+- OFF by default (`ADSB_ADSBX_ADSC_ENABLED=1` AND `BROWSER_FETCH_ENABLED=1`).
+  ADS-B Exchange is commercial (JETNET) with a paid API; its terms are the
+  operator's call.
+- Only `adsc` rows (tar1090 type 4) with an ICAO address and a valid position;
+  aged by `seen_pos` plus the gap between the body's server time and ours,
+  dropped past 900 s. Tagged `satellite_adsc_adsbx`, labelled
+  "Satellite ADS-C · ADS-B Exchange".
+- binCraft layout = the page's own `wqi` decoder (stride 112, binCraft
+  20240218); new dependency `zstandard` for the `&zstd` body.
+- Every 90 s (a page load per pull). A failed pull keeps the previous slice to
+  age out rather than blanking the ocean.
+- Live, end to end through `tools/browser-fetch`: 3.3 s and 3.7 s per pull,
+  636 KB, 45 ADS-C decoded, 43 under the cap (FDX7 60.7N 43.6W, RAM251L 47.0N
+  39.4W, UAL84 53.2N 29.0W).
+

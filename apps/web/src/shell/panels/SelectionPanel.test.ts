@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { timeOf, fmtHeading, fmtAge, freshFrac } from "./SelectionPanel.js";
+import { timeOf, fmtHeading, fmtAge, freshFrac, posSourceLabel } from "./SelectionPanel.js";
 
 // The four readouts in the Selection panel that turn a raw feed number into
 // something an operator reads rather than parses. Each one exists because the
@@ -34,5 +34,14 @@ describe("Selection readouts", () => {
     expect(freshFrac(600)).toBeGreaterThan(freshFrac(7200));
     expect(freshFrac(7200)).toBe(0);
     expect(freshFrac(999_999)).toBe(0);
+  });
+
+  it("names a satellite-relayed fix and never guesses at an unknown tag", () => {
+    expect(posSourceLabel("satellite_adsb")).toBe("Satellite ADS-B · FR24");
+    expect(posSourceLabel("satellite_adsc")).toBe("Satellite ADS-C · airframes.io");
+    expect(posSourceLabel("hfdl")).toBe("HF datalink · airframes.io");
+    expect(posSourceLabel("satellite_adsc_adsbx")).toBe("Satellite ADS-C · ADS-B Exchange");
+    expect(posSourceLabel("mlat")).toBeNull();
+    expect(posSourceLabel(undefined)).toBeNull();
   });
 });

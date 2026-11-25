@@ -465,6 +465,8 @@ async def status_perf() -> dict[str, Any]:
             # anonymous OpenSky budget has left after the gap filler spent on
             # our worst-covered cells.
             "fr24": dict(adsb_routes._FR24_STATS),
+            "airframes_adsc": dict(adsb_routes._AIRFRAMES_STATS),
+            "adsbx_adsc": dict(adsb_routes._ADSBX_STATS),
             "opensky_gaps": dict(adsb_routes._OPENSKY_GAP_STATS),
         }
     except Exception:  # noqa: BLE001 — diagnostics must never 500
@@ -573,16 +575,17 @@ async def status_provenance() -> dict[str, Any]:
 # llamacpp/vllm/mavlink, ai_models) are deliberately omitted — they are covered
 # by the sidecar entries in /api/status and are not external sources.
 #
-# routes/adsb.py:1140 is first because it matters most: it is the SYNC client
+# routes/adsb.py:1216 is first because it matters most: it is the SYNC client
 # behind the ADS-B feed path, the highest-value feed on the platform, and
 # _fetch_one_feed_sync swallows every failure into an empty aircraft list.
 # → guarded by tests/test_feed_honesty.py
 _UNMEASURED: list[tuple[str, str]] = [
     ("imagery/tiler.py:100",
      "redirect-off HEAD that re-checks each /tiler?url= hop before GDAL fetches it"),
-    ("routes/adsb.py:1140",
+    ("routes/adsb.py:1216",
      "sync ADS-B feed client (thread-bound; the async client cannot be used there)"),
-    ("adsb_fr24.py:199", "FR24 tier"),
+    ("adsb_fr24.py:208", "FR24 tier"),
+    ("adsb_airframes.py:297", "airframes.io ADS-C + HFDL tier"),
     ("adsb_opensky_gaps.py:243", "OpenSky gap filler"),
     ("correlate/runner.py:215", "correlation runner"),
     ("imagery/vhr.py:42", "VHR imagery provider"),

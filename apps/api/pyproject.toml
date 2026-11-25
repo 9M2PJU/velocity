@@ -55,6 +55,7 @@ dependencies = [
   # guards the import so the app still boots if this fails to install. Keep it
   # graceful; do not make any import path hard-depend on it.
   "titiler-core>=0.18",
+  "zstandard>=0.23",
 ]
 
 [project.scripts]

@@ -270,6 +270,19 @@ function Act({
 
 /** Seconds as the largest unit that still reads exactly. "7057 s" is a number
  *  an operator has to divide; "1 h 58 m" is one they can act on. */
+/** How an aircraft's position reached us when it was NOT a ground receiver.
+ *  The backend tags only those (`pos_source`); ordinary ADS-B carries no tag,
+ *  so the row stays hidden for it. An unknown tag is not guessed at. */
+const POS_SOURCE_LABEL: Record<string, string> = {
+  satellite_adsb: "Satellite ADS-B · FR24",
+  satellite_adsc: "Satellite ADS-C · airframes.io",
+  hfdl: "HF datalink · airframes.io",
+  satellite_adsc_adsbx: "Satellite ADS-C · ADS-B Exchange",
+};
+export function posSourceLabel(v: unknown): string | null {
+  return typeof v === "string" ? (POS_SOURCE_LABEL[v] ?? null) : null;
+}
+
 export function fmtAge(s: number): string {
   if (s < 90) return `${Math.round(s)} s`;
   if (s < 5400) return `${Math.round(s / 60)} min`;
@@ -975,6 +988,13 @@ export function SelectionPanel({
                 : "bg-ok"
         }
       />
+      {isAircraft && posSourceLabel(p["pos_source"]) && (
+        <Row
+          k="Position via"
+          v={posSourceLabel(p["pos_source"])}
+          title="Received over a satellite or HF radio datalink, not by a ground ADS-B receiver: how an aircraft over open ocean is tracked"
+        />
+      )}
       <Row
         k="Seen at"
         v={timeOf(p["seen_at"]) ?? (seenMs !== null ? timeOf(seenMs) : null)}

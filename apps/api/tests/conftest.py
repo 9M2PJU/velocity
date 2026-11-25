@@ -49,6 +49,9 @@ os.environ.setdefault("ALLOWED_HOSTS", "*")
 # real API, and a suite that burns the day's anonymous budget is a suite that
 # breaks the running deployment.
 os.environ.setdefault("ADSB_OPENSKY_GAPS_ENABLED", "0")
+# And the airframes.io satellite ADS-C tier: a real GET against somebody's free
+# public feed every cycle, whose fixes would land in the slice store mid-test.
+os.environ.setdefault("ADSB_AIRFRAMES_ENABLED", "0")
 
 from app.config import Settings, get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402

@@ -131,6 +131,20 @@ class Settings(BaseSettings):
     adsb_opensky_gaps_cells: int = 1
     adsb_fr24_enabled: bool = True
     adsb_fr24_interval_s: float = 20.0
+    # Oceanic positions, keyless (app/adsb_airframes.py): satellite ADS-C and HF
+    # datalink rows from the public airframes.io message feed. Each pull is the
+    # newest 100 rows of a >50 msg/s firehose, so the catch scales with this
+    # cadence (measured 2026-11-24: 3 ADS-C fixes per 150 s at 10 s, 11 per 60 s
+    # at 2 s). 3 s is one ~41 KB gzipped GET, ~0.8 MB/min.
+    adsb_airframes_enabled: bool = True
+    adsb_airframes_interval_s: float = 3.0
+    # Satellite ADS-C from ADS-B Exchange's globe (app/adsb_adsbx.py), read
+    # through the real-Chrome tier (BROWSER_FETCH_ENABLED must also be on). OFF
+    # by default: ADS-B Exchange is a commercial service, and whether its terms
+    # allow this is the operator's call. One pull is a full page load, so the
+    # cadence is the browser tier's (minutes), never the 1 s loop.
+    adsb_adsbx_adsc_enabled: bool = False
+    adsb_adsbx_adsc_interval_s: float = 90.0
     adsb_feed_urls: str = (
         "https://globe.theairtraffic.com/data/aircraft.json,"
         "https://skylink.hpradar.com/data/aircraft.json,"

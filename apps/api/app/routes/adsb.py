@@ -54,7 +54,15 @@ from fastapi import (
     WebSocketDisconnect,
 )
 
-from app import adsb_fr24, adsb_opensky_gaps, adsb_sidecar, sidecar_token, ws_limits
+from app import (
+    adsb_adsbx,
+    adsb_airframes,
+    adsb_fr24,
+    adsb_opensky_gaps,
+    adsb_sidecar,
+    sidecar_token,
+    ws_limits,
+)
 from app.auth import require_ws_key
 from app.config import get_settings
 from app.ingest.opensky import OpenSkyTokenManager, fetch_states, states_to_geojson
@@ -239,6 +247,12 @@ def _aircraft_geojson(items: list[dict[str, Any]], source: str | None = None) ->
             "kind": "aircraft",
             "source": source or "adsb",
         }
+        # How the position reached us when it was NOT a ground receiver
+        # (satellite ADS-B via FR24, satellite ADS-C via airframes.io). Absent
+        # for ordinary ADS-B, so the common case costs nothing.
+        pos_source = a.get("pos_source")
+        if pos_source:
+            props["pos_source"] = pos_source
         # seen_pos from upstream is "seconds since last position update" — pass
         # through so the frontend can tint stale dots.
         seen_pos = a.get("seen_pos")
@@ -1056,6 +1070,13 @@ FR24_FEED_KEY = "fr24:world"
 # whichever cells our own snapshot is oldest in. See app/adsb_opensky_gaps.py
 # for the measured credit costs that make the bbox form worth having.
 OPENSKY_GAP_KEY = "opensky:gaps"
+# Satellite ADS-C from airframes.io's public message feed (app/adsb_airframes.py).
+# The module accumulates fixes between pulls, so each slice is the whole
+# retained set, not just what the last 100-row sample happened to contain.
+AIRFRAMES_FEED_KEY = "airframes:adsc"
+# Satellite ADS-C from ADS-B Exchange's globe via the real-Chrome tier
+# (app/adsb_adsbx.py). Off unless the operator enables it AND the browser tier.
+ADSBX_ADSC_KEY = "adsbx:adsc"
 
 
 def _feed_urls() -> list[str]:
@@ -1077,6 +1098,10 @@ def _feed_urls() -> list[str]:
         urls.append(FR24_FEED_KEY)
     if get_settings().adsb_opensky_gaps_enabled:
         urls.append(OPENSKY_GAP_KEY)
+    if get_settings().adsb_airframes_enabled:
+        urls.append(AIRFRAMES_FEED_KEY)
+    if get_settings().adsb_adsbx_adsc_enabled and get_settings().browser_fetch_enabled:
+        urls.append(ADSBX_ADSC_KEY)
     return urls
 
 
@@ -1086,6 +1111,10 @@ def _feed_interval(url: str) -> float:
         return s.adsb_fr24_interval_s
     if url == OPENSKY_GAP_KEY:
         return s.adsb_opensky_gaps_interval_s
+    if url == AIRFRAMES_FEED_KEY:
+        return s.adsb_airframes_interval_s
+    if url == ADSBX_ADSC_KEY:
+        return s.adsb_adsbx_adsc_interval_s
     if "127.0.0.1" in url or "localhost" in url:
         return s.adsb_feed_fast_interval_s  # sidecar — no rate limit, keep fresh
     if "/v2/" in url or "/re-api" in url:
@@ -1272,6 +1301,25 @@ _FR24_STATS: dict[str, Any] = {}
 # Last gap-filler pull: which cells were bought and what the API said was left of
 # the day's anonymous budget.
 _OPENSKY_GAP_STATS: dict[str, Any] = {}
+# Last airframes.io pull: rows sampled, new fixes in them, fixes retained.
+_AIRFRAMES_STATS: dict[str, Any] = {}
+# Last ADS-B Exchange pull: decoded ADS-C rows and served count, or the reason
+# it is empty (tier off, page did not load, body did not decode).
+_ADSBX_STATS: dict[str, Any] = {}
+# Callsign -> icao24 from the snapshot we serve, for HFDL "Performance data"
+# rows that carry a callsign and no address. Rebuilt at most once a minute: a
+# pass over ~13k features every 3 s pull would be wasted work for a mapping
+# that changes on the scale of departures.
+_AIRFRAMES_CS_INDEX: tuple[float, dict[str, str]] = (0.0, {})
+
+
+def _airframes_callsign_index() -> dict[str, str]:
+    global _AIRFRAMES_CS_INDEX
+    built, idx = _AIRFRAMES_CS_INDEX
+    if time.monotonic() - built >= 60.0:
+        idx = adsb_airframes.callsign_index(_LATEST_SNAPSHOT.get("features") or [])
+        _AIRFRAMES_CS_INDEX = (time.monotonic(), idx)
+    return idx
 
 
 def _ac_seen_pos(a: dict[str, Any]) -> float:
@@ -1300,6 +1348,34 @@ async def _pull_one_feed(url: str) -> None:
         if ac:
             _FEED_SLICES[url] = (ts, ac)
             _FR24_STATS.update(stats, aircraft=len(ac), at=time.time())
+        return
+    if url == ADSBX_ADSC_KEY:
+        # A full page load in the real-Chrome tier. A failed pull leaves the
+        # previous slice to age out under _FEED_SLICE_MAX_AGE_S rather than
+        # blanking the ocean on one bad load; its fixes age via the slice age.
+        try:
+            ac, stats = await adsb_adsbx.fetch()
+        except Exception as e:  # noqa: BLE001 — a tier failure must not kill the feed loop
+            ac, stats = [], {"ok": 0, "reason": type(e).__name__}
+        finally:
+            _FEED_NEXT_PULL[url] = max(t0 + _feed_interval(url), time.monotonic())
+        if stats.get("ok"):
+            _FEED_SLICES[url] = (ts, ac)
+        _ADSBX_STATS.clear()
+        _ADSBX_STATS.update(stats, at=time.time())
+        return
+    if url == AIRFRAMES_FEED_KEY:
+        # One small GET; the module ages its retained fixes itself. The slice is
+        # written even when EMPTY so a fix that aged out leaves the union now
+        # rather than riding the old slice for another _FEED_SLICE_MAX_AGE_S.
+        try:
+            ac, stats = await adsb_airframes.fetch(callsign_index=_airframes_callsign_index())
+        except Exception:
+            ac, stats = [], {}
+        finally:
+            _FEED_NEXT_PULL[url] = max(t0 + _feed_interval(url), time.monotonic())
+        _FEED_SLICES[url] = (ts, ac)
+        _AIRFRAMES_STATS.update(stats, at=time.time())
         return
     if url == OPENSKY_GAP_KEY:
         # Reads the snapshot WE are currently serving to decide where to spend a
@@ -1525,6 +1601,9 @@ def _apply_raw_to_feature(
         "kind": "aircraft",
         "source": source or "adsb",
     }
+    pos_source = a.get("pos_source")
+    if pos_source:
+        props["pos_source"] = pos_source
     seen_pos = a.get("seen_pos")
     if isinstance(seen_pos, (int, float)):
         props["seen_pos_s"] = float(seen_pos)
