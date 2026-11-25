@@ -89,7 +89,11 @@ describe("InboxPanel merge review", () => {
     expect(await screen.findByText("Merge review · 1")).toBeInTheDocument();
     expect(screen.getByText(/Alpha/)).toBeInTheDocument();
     expect(screen.getByText(/Bravo/)).toBeInTheDocument();
-    expect(screen.getByText(/multiple_canonicals/)).toBeInTheDocument();
+    // The reason reads as a sentence, never the resolver's raw enum.
+    expect(
+      screen.getByText(/One ID is attached to two records/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/multiple_canonicals/)).toBeNull();
     expect(mockedFetch).toHaveBeenCalledWith(
       "/api/resolve/candidates?status=open",
     );

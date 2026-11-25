@@ -29,6 +29,32 @@ describe("country labels", () => {
   });
 });
 
+describe("declutter", () => {
+  it("keeps the higher-priority name when two would overlap", async () => {
+    const { declutter } = await import("./SlatePlaces.js");
+    // IRAN (first, so kept) and PAKISTAN half a word to its right: dropped.
+    const iran = { x: 500, y: 300, w: 80, h: 28 };
+    const pakistan = { x: 560, y: 310, w: 140, h: 28 };
+    expect(declutter([iran, pakistan])).toEqual([true, false]);
+  });
+
+  it("keeps names that do not touch, and reserves nothing for off-screen ones", async () => {
+    const { declutter } = await import("./SlatePlaces.js");
+    const a = { x: 100, y: 100, w: 80, h: 28 };
+    const b = { x: 400, y: 100, w: 80, h: 28 };
+    const c = { x: 100, y: 200, w: 80, h: 28 };
+    expect(declutter([null, a, b, c])).toEqual([false, true, true, true]);
+  });
+
+  it("lets a dropped name free no space for the next one", async () => {
+    const { declutter } = await import("./SlatePlaces.js");
+    const first = { x: 100, y: 100, w: 100, h: 28 };
+    const clash = { x: 150, y: 100, w: 100, h: 28 };
+    const clear = { x: 260, y: 100, w: 100, h: 28 };
+    expect(declutter([first, clash, clear])).toEqual([true, false, true]);
+  });
+});
+
 describe("farFor", () => {
   it("keeps the biggest countries at every height and hides small ones when far", async () => {
     const { farFor } = await import("./SlatePlaces.js");

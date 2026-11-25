@@ -723,7 +723,9 @@ export function TimeDock({
                   title={r.label}
                   onClick={() => useSituationFocus.getState().setPick(r.id)}
                 >
-                  {r.label}
+                  {/* Its own box: the gutter is a flex row, and an ellipsis
+                      never applies to a flex container's bare text. */}
+                  <span className="tdock-gutter-text">{r.label}</span>
                 </button>
                 <span className="tdock-track">
                   <i

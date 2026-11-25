@@ -45,6 +45,7 @@ import math
 import xml.etree.ElementTree as ET
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException
 
 from app.upstream import cache, get_client
@@ -242,7 +243,13 @@ def parse_tfr_detail(xml_bytes: bytes) -> list[dict[str, Any]]:
 
 async def list_tfrs() -> list[dict[str, Any]]:
     async def load() -> list[dict[str, Any]]:
-        r = await get_client().get(TFR_LIST_URL)
+        # A transport failure (pool or read timeout) is an upstream outage like
+        # a bad status: 502, never an unhandled 500. A PoolTimeout on a busy box
+        # took the whole TFR layer down as a 500.
+        try:
+            r = await get_client().get(TFR_LIST_URL)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"tfr list upstream {type(exc).__name__}") from exc
         if r.status_code != 200:
             raise HTTPException(502, f"tfr list upstream {r.status_code}")
         data = r.json()

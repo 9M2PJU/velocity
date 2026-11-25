@@ -39,8 +39,16 @@ export async function fetchRuntimeConfig(): Promise<RuntimeConfig> {
       // network refusal / timeout (backend not accepting yet) → retry
     }
     if (r?.ok) {
-      latest = (await r.json()) as RuntimeConfig;
-      return latest;
+      // The body read is bounded by the same signal. On a busy main thread the
+      // timeout can fire after the headers but before the body, and that
+      // rejection escaped this loop: App took it as a fatal config error and
+      // swapped the globe for the error pill until a reload. Retry it instead.
+      try {
+        latest = (await r.json()) as RuntimeConfig;
+        return latest;
+      } catch {
+        r = null;
+      }
     }
     // Signed out on an auth-gated deployment: the backend may refuse the keyed
     // config to an anonymous caller. The globe still boots keyless; App

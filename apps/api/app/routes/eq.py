@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 
 from app.intel.geo import feature_lonlat, haversine_km
@@ -24,7 +25,13 @@ UPSTREAM = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_{range
 
 async def _fetch_quakes(range: Range) -> dict[str, Any]:
     url = UPSTREAM.format(range=range)
-    r = await get_client().get(url)
+    # A transport failure (pool or read timeout, refused connection) is the
+    # same outage as a bad status: 502, never an unhandled 500. A PoolTimeout
+    # on a busy box surfaced as "upstream 500" on the feeds panel.
+    try:
+        r = await get_client().get(url)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"upstream {type(exc).__name__}") from exc
     # A non-JSON 200 (CDN error page / rate-limit body) would raise out of the
     # cache.get_or_fetch loader and 500 this sacred keyless layer; treat it
     # like a bad status → 502 so the quakes layer degrades, never crashes.

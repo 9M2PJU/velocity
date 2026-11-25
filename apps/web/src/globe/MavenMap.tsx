@@ -304,6 +304,16 @@ export function MavenHeader({
 }
 
 // ── M13 · map graphics ────────────────────────────────────────────────────
+/** Camera distance (m) within which the anchorage and range-ring captions
+ *  are drawn: at 1,500 km the 50 km ring is ~110 px across and the two
+ *  captions sit ~50 px apart. From a regional height the features they name
+ *  are a few pixels and the captions printed over each other and over the
+ *  globe's "Detection AOI" label. */
+export const CLOSE_IN_CAPTIONS = new Cesium.DistanceDisplayCondition(
+  0,
+  1_500_000,
+);
+
 // The reference hero's own graphics over real data: 25 km and 50 km range rings
 // on the seaport nearest the detection, the anchorage outline around the
 // detection's member vessels (their live positions), and the water-only route
@@ -353,6 +363,7 @@ function useMavenGraphics(viewer: Cesium.Viewer | null, on: boolean): void {
           fillColor: Cesium.Color.fromCssColorString("#e4ff9a"),
           verticalOrigin: Cesium.VerticalOrigin.TOP,
           pixelOffset: new Cesium.Cartesian2(0, 6),
+          distanceDisplayCondition: CLOSE_IN_CAPTIONS,
         },
       });
     }
@@ -434,6 +445,7 @@ function useMavenGraphics(viewer: Cesium.Viewer | null, on: boolean): void {
               font: '600 12px "Source Sans 3", "Segoe UI", sans-serif',
               text: `RANGE RING 25 KM · 50 KM · ${a.name.toUpperCase()}`,
               fillColor: Cesium.Color.fromCssColorString("#ffd0d4"),
+              distanceDisplayCondition: CLOSE_IN_CAPTIONS,
             },
           });
           const b = ports.find(

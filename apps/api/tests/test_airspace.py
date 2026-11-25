@@ -224,3 +224,25 @@ def test_route_skips_failed_detail_fetch(monkeypatch):
     body = r.json()
     assert len(body["features"]) == 1
     assert body["features"][0]["properties"]["notam_id"] == "6/4909"
+
+
+def test_list_transport_failure_is_502_not_500(monkeypatch):
+    """A pool or read timeout fetching the TFR list is an upstream outage: 502."""
+    import httpx  # noqa: PLC0415
+    from fastapi import HTTPException  # noqa: PLC0415
+
+    from app import upstream  # noqa: PLC0415
+
+    upstream.cache._data.pop("airspace:tfr:list", None)
+
+    class _Client:
+        async def get(self, url, **_):
+            raise httpx.PoolTimeout("no connection available")
+
+    monkeypatch.setattr(airspace, "get_client", lambda: _Client())
+    import asyncio  # noqa: PLC0415
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(airspace.list_tfrs())
+    assert exc.value.status_code == 502
+    assert "PoolTimeout" in exc.value.detail

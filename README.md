@@ -118,16 +118,16 @@ is already recording to a Docker volume, so it's still there the next time you
 run `docker compose up` (set `ARCHIVE_MODE=1` in `.env` for an open-ended
 archive instead of the default rolling window; see
 [Scope and limits](#scope-and-limits)). The first time in, a short tour points
-out where things live; you can pull it back up whenever from **⚙ Settings**.
+out where things live; you can pull it back up whenever from **File → Settings…**.
 
-![The time dock in replay: the window set to one hour, the incident and signals density strips populated across it, and the header reading "Replay · 03:00 to 04:00 Z" with a return-to-live button](docs/media/replay-scrubber.jpeg)
+![Slate's timeline opened over Europe in replay: the clock rewound to the start of the one-hour window, the incident and signal lanes across it, the transport with a Live button, speeds from 1x to 3600x, windows from 1h to 7d, a Replay-from date picker and the archive chip reading "recording since 2026-11-24 · 1.4 GB · 7,187,910 fixes"](docs/media/replay-scrubber.jpeg)
 
-That dock along the bottom is the archive. Pick a window (1h, 6h, 24h, 3d, 7d),
-click anywhere on the density strip, and the globe rewinds to that moment; the
-header swaps from _Live_ to _Replay_, and one button puts you back. Playback
-runs at 1x through 3600x. The dated day-picker and the _recording since … · GB
-· fixes_ ownership chip live in the 2D console at `/2d`, which reads the same
-`/api/history/coverage` archive.
+That dock along the bottom is the archive. It shows the incident and signal
+lanes; its clock button opens the full timeline. Pick a window (1h, 6h, 24h,
+3d, 7d), step or jump through it and the globe rewinds with you, and **Live**
+puts you back. Playback runs at 1x through 3600x, **Replay from** takes a date
+and time, and the chip beside it says what your own archive holds (_recording
+since … · GB · fixes_, read from `/api/history/coverage`).
 
 The Play button drives the clock through half-hour tar1090 replay chunks with a
 24-entry cache, decoding readsb's 16-byte heatmap entries in a Web Worker and
@@ -192,7 +192,8 @@ Supabase instead (`docs/security/auth-and-sessions.md`).
 
 Velocity isn't one mega-dashboard; it's a workspace of eighteen apps that all
 share the same selection and time context, so switching never loses the object
-you had selected. The launcher in the top bar groups them:
+you had selected. **All apps** in the top bar groups them, and the rail down
+the left edge opens the ones you use most:
 
 | Group       | Apps                                                                                     | What they're for                                                                                                                                                                                                                                                                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -204,54 +205,69 @@ you had selected. The launcher in the top bar groups them:
 | **3D**      | City 3D                                                                                  | Gaussian-splat city scenes built from a keyless satellite AOI.                                                                                                                                                                                                                                                                          |
 
 The rest of this README tours the ones you'll live in. Everything below is a
-real screenshot of the current build (v1.0.1), taken against live feeds on
-2026-08-08, not a mockup. `node scripts/screenshot-readme.mjs` re-shoots the
-whole set.
+real screenshot of the current build in the Slate interface, the default, taken
+against live feeds on 2026-11-24, not a mockup. The previous console is still
+there as an opt-in under **File → Settings… → Interface → Classic**.
+`node scripts/screenshot-readme.mjs` re-shoots the whole set.
 
 ## Take the tour
 
-**1. The whole planet, live.** Thousands of aircraft plus vessels, satellites,
-quakes and more on one Cesium globe. Every aircraft and ship renders as its
-category icon, coloured and rotated to its heading; dense areas cluster into
-count badges you can drill into.
+**1. It opens on a situation.** Slate lands on the first situation it detects
+live from AIS, here a few hundred vessels stationary at one anchorage. The left
+panel gives its possible explanations and three recommended actions, each
+saying what analysed it (orbit propagation for the next SAR pass, AIS
+freshness for a replay, the sanctions registries for a screening), how long it
+would take and how risky it is. The same actions run along the bottom as a
+timeline. **Save** keeps the situation; **New situation** starts one on the
+current map view.
 
-![Global view of the Velocity globe with live air, sea and incident traffic](docs/media/hero-world.jpeg)
+![Slate's landing view: a situation detected live from AIS, a red pin over an anchorage with the vessel count, and the left panel listing its recommended actions (a SAR pass, a replay, a sanctions check) with the same actions as a timeline along the bottom](docs/media/slate-situation.jpeg)
 
-**2. Zoom anywhere, toggle everything.** Drag into a region and traffic, labels
-and coastlines fill in. The left rail is the whole intel stack in one tree — air,
-maritime, space, ground hazards, signals and 18 infrastructure layers — each
-with its live count. A right-side map toolbar adds the analyst verbs on top of
-the globe: **measure** a running great-circle distance, **area-select** a box
-and search every object inside it, **annotate** with dropped markers, or **move**
-a marker — plus one-click camera reset and zoom.
+**2. The whole planet, live.** Thousands of aircraft plus vessels, satellites,
+quakes and more on one Cesium globe. Slate draws every contact as a light-grey
+silhouette, an aircraft's type shown by its shape, and keeps colour for what
+needs attention: emergencies, search and rescue and dark vessels. Dense areas
+cluster into count badges, and incidents and signals tick along the lanes at
+the bottom.
 
-![The layer tree over a live European air picture, air/maritime/space/hazards toggles with counts](docs/media/panels/rail-layers.jpeg)
+![The whole globe in Slate: live traffic clustered into count badges over Europe and the Middle East, chokepoint markers, the situation list on the left, and the incident and signals lanes along the bottom](docs/media/hero-world.jpeg)
 
-**3. Click anything.** Select an aircraft or vessel and the right panel fills
-with its dossier: identity, kinematics, the flight/route, ACARS, a
-pattern-of-life baseline, GPS integrity and the raw fields — while a magenta
-line traces its recent track on the globe. An **AI assessment** block (labelled,
-and grounded in the observed track) summarises what the dossier fields imply.
-Click empty space and it all clears.
+**3. Zoom anywhere, toggle everything.** The **Data** tab turns the map into
+its working mode: a layer tree with a live count and a legend on every layer
+(air, maritime, space, ground and hazards, signals), filters by contact type,
+and a toolbar of analyst verbs across the map: **Select**, **Search Around**,
+**Draw**, **Capture**, **Measure** and **Annotate**. The basemap picker sits
+at the foot of the panel.
 
-![A selected aircraft over the North Atlantic with its full dossier panel open — identity, kinematics, integrity, freshness, provenance, sanctions screening — and its magenta track drawn back across the ocean](docs/media/panels/inspector-selection.jpeg)
+![The Data tab over Europe: the layer tree with live counts for aircraft, military, vessels and earthquakes and a legend under each, and the Select, Search Around, Draw, Capture, Measure and Annotate toolbar over the map](docs/media/panels/rail-layers.jpeg)
 
-**4. Or query the whole store at once.** The Explorer app is every live object
-in one filterable, sortable table — tens of thousands of tracks across vessels,
-aircraft and quakes, each tagged with the feed it came from and how long ago it
-was seen. Facet it, save the search, export the result to CSV.
+**4. Click anything.** Select an aircraft or vessel and the object panel opens
+on the right: identity, position, type, registration, operator and altitude,
+then what was detected around it (contacts inside the selection ring now,
+against the archive's baseline for that spot) and any detector observations
+nearby. **Back to list** or the **×** closes it.
 
-![Explorer: every live object in one filterable table, faceted by kind and tagged by source](docs/media/ui-explorer.png)
+![A selected airliner over central Europe, ringed and tagged with its callsign on the map, with the object panel open on the right: callsign, type, registration, altitude, the detected-activity band and observations](docs/media/panels/inspector-selection.jpeg)
 
-**5. Chokepoints and AOIs, watched continuously.** A curated library of the
-world's maritime chokepoints — Hormuz, Bab-el-Mandeb, Malacca, the Taiwan
-Strait, the English Channel, undersea-cable corridors — each with live transit
-counts and the daily oil-flow figures that make it matter. Standing detections
-fire against them in the background.
+**5. Or search the whole store.** The Explorer app is the object store as a
+browser: a keyword and filters on the left, the matching objects in the middle,
+and the open object on the right with every property tagged by the feed that
+reported it, its links (nearby incidents, places, the sanctions lists it was
+screened against, related vessels, the chokepoint it sits in), imagery and a
+map. Tabs across the top switch the same objects into a graph, a timeline, a
+dossier, slides or a map.
 
-![Global chokepoint watch: Hormuz, Bab-el-Mandeb, Suez, Panama and Malacca with their daily transit and oil-flow figures](docs/media/panels/rail-chokepoints.jpeg)
+![Explorer: a keyword search for vessels near a terminal, the result list, and one vessel open with its AIS-sourced properties, links to incidents, places, sanctions lists and related vessels, imagery thumbnails and a map](docs/media/ui-explorer.png)
 
-**6. Airspace, bases, ports and airports — operational context, still keyless.**
+**6. Chokepoints, watched continuously.** The **Ops** tab holds what the system
+is doing: feed health, ACARS, the intel picture and a curated library of the
+world's maritime chokepoints (Hormuz, Bab-el-Mandeb, Malacca, the Taiwan
+Strait, the English Channel and more), each with its daily transits and oil
+flow. Standing detections fire against them in the background.
+
+![The Ops tab's chokepoint list: Hormuz, Bab-el-Mandeb, Suez, Panama, Malacca and Taiwan with a line on why each matters and their daily transit and oil-flow figures, beside the live map of Europe](docs/media/panels/rail-chokepoints.jpeg)
+
+**7. Airspace, bases, ports and airports: operational context, still keyless.**
 Toggle the TFR/Airspace layer and live FAA temporary flight restrictions draw as
 real polygons, coloured by reason with their altitude bands. Alongside them:
 7,183 military bases (air, naval and army, from Wikidata), NGA NAVAREA broadcast
@@ -259,37 +275,45 @@ warnings with mine areas flagged, 3,804 ports from the NGA World Port Index
 (harbour size and type, shelter, repairs, dry dock, pier and channel depths),
 and airports enriched with runways (length, surface, lighting, per-end ILS
 category from FAA NASR), tower/ground/ATIS frequencies, live METAR with flight
-category, and a LiveATC linkout. A basemap picker swaps between nine keyless
-map styles (Carto dark, 3D satellite + terrain, Apple satellite, Esri
+category, and a LiveATC linkout. The basemap picker swaps between nine keyless
+map styles (Esri's dark canvas, 3D satellite + terrain, Apple satellite, Esri
 imagery/topo/dark, OpenTopoMap, USGS, Sentinel-2 cloudless), each probed live
 before it's offered and each carrying its required attribution.
 
-![Live FAA temporary flight restrictions drawn as polygons over the US, with SIGMET hazards and the airport and port layers on](docs/media/places-airspace.jpeg)
+![Live FAA temporary flight restrictions drawn as red polygons over the southern and eastern US, among the live air traffic](docs/media/places-airspace.jpeg)
 
-**7. Space, with real physics.** ~16k satellites from CelesTrak, propagated
+**8. Space, with real physics.** ~16k satellites from CelesTrak, propagated
 in-browser with actual SGP4 orbital mechanics and enriched from SATCAT with
 owner, launch date, radar cross-section and orbit class.
 
-![The globe wrapped in the live satellite constellation](docs/media/hero-satellites.jpeg)
+![The globe wrapped in the Starlink shell and GPS constellation, propagated in the browser, with two SAR satellites' orbits and ground footprints drawn over Africa](docs/media/hero-satellites.jpeg)
 
-**8. The watch officer works the inbox.** An autonomous watch officer fuses
+**9. The watch officer works the inbox.** An autonomous watch officer fuses
 jamming, dark vessels, military air activity and conflict events into ranked,
-cited alerts — GPS spoofing, jamming cells, dark-vessel candidates — each with an
-`[inferred]` reasoning line and a one-click _slew to_. It runs `detect_deception`
-and `deep_analyze` against the live picture, so the inbox fills itself on a fresh
-keyless boot with no operator setup.
+cited alerts: GPS spoofing, jamming cells, dark-vessel candidates. The inbox
+button in the top right opens them as one queue, filterable by severity and
+kind, each with a _slew to_ and an archive button (j/k to move, Enter to slew,
+e to archive). It fills itself on a fresh keyless boot with no operator setup.
+Above the queue, **Merge review** holds records the identity resolver thinks
+may be the same vessel or aircraft; it never merges on its own, so each one
+waits for an approve or a reject.
 
-![Watch-officer inbox: queued alerts carrying spoofing, jamming and dark-vessel badges alongside the reasoning behind each one](docs/media/panels/rail-inbox.jpeg)
+![The inbox open over the map: identity merges waiting for review at the top, then the alert queue with severity filters and incidents corroborated by AIS gaps, military signals and GPS jamming, each with slew-to and archive](docs/media/panels/rail-inbox.jpeg)
 
-**9. …and writes the brief.** Every couple of minutes it promotes the
-convergences — "vessels went dark near reported activity", "spoofed tracks
-co-located with an AIS gap" — into ranked incident cards with a written, cited
-summary and a _slew to_ button. Actionable incidents are auto-promoted into the
-investigation graph, so the ontology grows itself.
+**10. …and writes the brief.** Under **Ops → Intel**, every couple of minutes
+the convergences ("vessels went dark near reported activity", "spoofed tracks
+co-located with an AIS gap") are promoted into a ranked incident brief: each
+incident names the domains it fuses, how many signals and over what radius,
+with a **→ Situation** button and a _slew to_, and below it what changed since
+the last pass and the top correlations. Actionable incidents are auto-promoted
+into the investigation graph, so the ontology grows itself. The brief counts as
+compute, so a box with no API key and no accounts serves it only with
+`ALLOW_UNAUTHENTICATED=1` (trusted local use); otherwise the panel says it is
+unavailable.
 
-![Watch-officer intel brief: ranked, cited cross-domain incidents with slew-to](docs/media/ui-briefs.png)
+![Ops → Intel: the global incident brief, 25 fused incidents led by the highest-scoring one, each with the domains it fuses, its signal count and radius, a Situation button and slew-to](docs/media/ui-briefs.png)
 
-**10. Keep it as evidence.** Anything worth keeping goes into the
+**11. Keep it as evidence.** Anything worth keeping goes into the
 chain-of-custody **evidence locker**: capture a URL snapshot, upload a file, grab
 a screenshot, or freeze the current feed state, and each artifact is hashed with
 SHA-256, written to `./data/evidence`, and logged to an append-only custody
@@ -299,26 +323,29 @@ keyless. From there, **Reports** exports the case (see [Export](#export)) as a
 JSON bundle, a self-contained HTML report with per-claim provenance footnotes,
 or a PPTX brief — with any AI narrative confined to a clearly labelled block.
 
-**11. A tool that draws on the map gets its own window.** The annotation
+**12. A tool that draws on the map gets its own window.** The annotation
 editor, the watchbox rules and the field kit open as free-floating, draggable,
-resizable windows over the globe rather than stealing the rail from the layer
-tree — arm a tool from the map toolbar, set up what it draws beside the thing
-you are drawing on, and _Window → Re-dock every floating panel_ clears them all.
-Positions persist for the session.
+resizable windows over the globe rather than taking over the side panel: arm a
+tool, set up what it draws beside the thing you are drawing on, and
+_View → Re-dock every floating panel_ clears them all. Positions persist for
+the session.
 
 ![Two floating windows over the live globe: the annotation editor with its shape, colour and style controls, and the watchbox panel with its enter/exit/loiter trigger rules](docs/media/ui-detach-toolbar.jpeg)
 
-**12. Bring your own data — the Foundry tab.** Upload a CSV/JSON/NDJSON, shape it
+**13. Bring your own data: the Foundry app.** Upload a CSV/JSON/NDJSON, shape it
 through a governed pipeline (13 transform steps: filter, derive, join, aggregate,
 union, window, pivot, dedup, cast, sort…), gate every version with data-health
 checks (freshness SLAs, schema-drift, uniqueness…), and bind it into the same
 ontology graph as the live feeds. Lineage, immutable versions with rollback, and
 a dead-letter for rows that fail a transform all come along; the pipeline graph
-flags exactly which outputs went stale.
+flags exactly which outputs went stale. In Slate the app opens on its ontology
+pages; the datasets, pipelines and builds workbench is under its **Apps** menu,
+and **Seed reference data** loads the built-in airports, ports, bases and
+infrastructure sets as ordinary datasets to start from.
 
-![Foundry lineage pipeline: raw datasets on the left feeding five transforms into derived outputs, with raw, derived and stale colour-coded](docs/media/foundry-pipeline-new.png)
+![Foundry lineage pipeline: the seeded reference datasets (airports, ports, bases, infrastructure, military facilities) on the left feeding five transforms into derived outputs, one chained into another, with raw and derived colour-coded and row counts on every node](docs/media/foundry-pipeline-new.png)
 
-**13. Automate it — the Workflows tab.** A node-graph editor over the same live
+**14. Automate it: the Workflows app.** A node-graph editor over the same live
 feeds and ontology: wire sources (aircraft, vessels, quakes, alerts, datasets,
 ontology, countries) through sandboxed Python/SQL/LLM transform blocks into sinks
 (alerts, ontology objects, datasets, persistent memory), then run it on a

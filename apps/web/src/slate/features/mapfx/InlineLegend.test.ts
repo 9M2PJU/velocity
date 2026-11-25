@@ -28,6 +28,31 @@ describe("InlineLegend D73/D74", () => {
     expect(src).toContain("maritime");
   });
 
+  it("an earthquake row lists the quake bands, not the aircraft palette", async () => {
+    const { legendForRow } = await import("./InlineLegend.js");
+    const labels = legendForRow({
+      label: "Earthquakes",
+      icon: "quake",
+      layerIds: ["hazards.usgs.quakes", "hazards.emsc.quakes"],
+    } as never).map((e) => e.label);
+    expect(labels).toEqual(["Quake M≥5", "Quake 3–5", "Quake <3"]);
+  });
+
+  it("under Slate's grey symbology lists only what the globe paints", async () => {
+    const { legendForRow } = await import("./InlineLegend.js");
+    const row = (layerIds: string[]) =>
+      ({ label: "x", icon: "x", layerIds }) as never;
+    const mono = (ids: string[]) =>
+      legendForRow(row(ids), true).map((e) => e.label);
+    expect(mono(["aviation.adsb.global"])).toEqual([
+      "Aircraft (shape shows type)",
+      "Emergency",
+    ]);
+    expect(mono(["maritime.ais.live"])).toEqual(["Vessel", "SAR", "Dark vessel"]);
+    // Other schemes keep the full category palettes.
+    expect(legendForRow(row(["aviation.adsb.global"]), false)).toHaveLength(6);
+  });
+
   it("hidden rows dim via is-hidden", () => {
     expect(src).toContain("hidden ?");
     expect(css).toContain(".mv-inline-legend.is-hidden");

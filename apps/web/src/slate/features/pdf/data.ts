@@ -169,6 +169,9 @@ const SHIPTYPE: Record<number, string> = {
 };
 /** The builder's stype(): AIS ship-type code or label as a display word. */
 export function stype(v: number | string | null | undefined): string {
+  // Some feeds send a placeholder ("?", "-") for an unknown type: that is no
+  // value, not a type called "?".
+  if (typeof v === "string" && /^[\s?\-–—]*$/.test(v)) return "Unknown";
   if (typeof v === "string")
     return v === v.toUpperCase() || v === v.toLowerCase()
       ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase()

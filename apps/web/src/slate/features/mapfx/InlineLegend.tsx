@@ -1,4 +1,5 @@
 import type { CatalogRow } from "../../../normal/layerCatalog.js";
+import { HEX_MONO, monoSymbology } from "../../../globe/adapters/styles.js";
 import "./inlineLegend.css";
 
 // InlineLegend: D73/D74 "Inline legend under each layer row, row hover actions
@@ -35,18 +36,37 @@ const VESSEL: LegendEntry[] = [
   { label: "SAR", color: "#ef4444" },
 ];
 
-export function legendForRow(row: CatalogRow): LegendEntry[] {
+// Under Slate the globe paints contacts as light-grey silhouettes and keeps
+// colour only for the exceptions (styles.ts monoSymbology): an aircraft's
+// category is its shape, not its colour. The legend says what is painted.
+const AIRCRAFT_MONO: LegendEntry[] = [
+  { label: "Aircraft (shape shows type)", color: HEX_MONO },
+  { label: "Emergency", color: "#ef4444" },
+];
+
+const VESSEL_MONO: LegendEntry[] = [
+  { label: "Vessel", color: HEX_MONO },
+  { label: "SAR", color: "#ef4444" },
+  { label: "Dark vessel", color: "#ef4444" },
+];
+
+export function legendForRow(
+  row: CatalogRow,
+  mono: boolean = monoSymbology(),
+): LegendEntry[] {
   const ids = row.layerIds.join(" ");
   if (ids.includes("hazards") || ids.includes("weather") || ids.includes("eq")) {
+    // quakeStyle's bands only: these rows paint no aircraft, so the aircraft
+    // swatches that used to lead this list described nothing on the map.
     return [
-      ...AIRCRAFT,
       { label: "Quake M≥5", color: "#ef4444" },
       { label: "Quake 3–5", color: "#f59e0b" },
       { label: "Quake <3", color: "#34d399" },
     ];
   }
-  if (ids.includes("maritime") || ids.includes("vessel")) return VESSEL;
-  return AIRCRAFT;
+  if (ids.includes("maritime") || ids.includes("vessel"))
+    return mono ? VESSEL_MONO : VESSEL;
+  return mono ? AIRCRAFT_MONO : AIRCRAFT;
 }
 
 export function InlineLegend({

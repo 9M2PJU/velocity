@@ -54,6 +54,15 @@ def test_eq_validates_range_param(client: TestClient) -> None:
     assert r.status_code == 422
 
 
+def test_eq_transport_failure_is_502_not_500(client: TestClient) -> None:
+    async def fake_get(self: object, url: str, **_: object) -> httpx.Response:
+        raise httpx.PoolTimeout("no connection available")
+    with patch.object(httpx.AsyncClient, "get", new=fake_get):
+        r = client.get("/api/eq?range=day")
+    assert r.status_code == 502
+    assert "PoolTimeout" in r.json()["detail"]
+
+
 def test_eq_cache_dedupes_upstream(client: TestClient) -> None:
     calls = {"n": 0}
     async def fake_get(self: object, url: str, **_: object) -> httpx.Response:

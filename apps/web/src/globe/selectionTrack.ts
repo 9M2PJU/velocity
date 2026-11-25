@@ -55,6 +55,18 @@ export function traceChipText(props: {
   return props.fallback;
 }
 
+/** The trail's live end, written into Cesium's `result` scratch when one is
+ *  passed. Returning `result` untouched (what `result ?? end` did) handed
+ *  back whatever that scratch last held, another label's position, so the
+ *  callsign chip drew hundreds of kilometres from its aircraft. */
+export function trailEnd(
+  positions: readonly Cesium.Cartesian3[],
+  result?: Cesium.Cartesian3,
+): Cesium.Cartesian3 | undefined {
+  const end = positions[positions.length - 1];
+  return end ? Cesium.Cartesian3.clone(end, result) : undefined;
+}
+
 export function installSelectionTrack(viewer: Cesium.Viewer): () => void {
   const ds = new Cesium.CustomDataSource("__selectionTrack");
   viewer.dataSources.add(ds);
@@ -205,7 +217,7 @@ export function installSelectionTrack(viewer: Cesium.Viewer): () => void {
       fallback: icao.toUpperCase(),
     });
     const endPos = new Cesium.CallbackPositionProperty(
-      (_time, result) => result ?? livePositions[livePositions.length - 1]!,
+      (_time, result) => trailEnd(livePositions, result),
       false,
     );
     if (!chipEntity) {

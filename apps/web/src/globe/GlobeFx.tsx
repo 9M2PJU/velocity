@@ -21,6 +21,7 @@ import {
 } from "../entity-panel/read.js";
 import { satellitesOver } from "../slate/features/maven/recommend.js";
 import { useMaven } from "./mavenStore.js";
+import { shownOverHorizon } from "./horizon.js";
 
 // Globe-scale graphics from the reference feature pages, each drawn from real
 // data: the graticule, the next two SAR satellites over the open detection with
@@ -132,8 +133,12 @@ export function GlobeFx({ viewer }: { viewer: Cesium.Viewer | null }): null {
           },
         });
       }
+      // Points and halo labels skip the depth test, so the globe has to hide
+      // them explicitly when they are on its far side.
+      const detAt = Cesium.Cartesian3.fromDegrees(det.lon, det.lat);
+      const detShown = shownOverHorizon(viewer, detAt);
       aoi.entities.add({
-        position: Cesium.Cartesian3.fromDegrees(det.lon, det.lat),
+        position: detAt,
         point: {
           pixelSize: 9,
           color: WHITE,
@@ -141,9 +146,11 @@ export function GlobeFx({ viewer }: { viewer: Cesium.Viewer | null }): null {
           outlineWidth: 2,
           distanceDisplayCondition: GLOBE_ONLY,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          show: detShown,
         },
         label: {
           ...halo,
+          show: detShown,
           text: "Detection AOI",
           pixelOffset: new Cesium.Cartesian2(0, 16),
           distanceDisplayCondition: GLOBE_ONLY,
@@ -170,8 +177,10 @@ export function GlobeFx({ viewer }: { viewer: Cesium.Viewer | null }): null {
             distanceDisplayCondition: GLOBE_ONLY,
           },
         });
+        const legAt = Cesium.Cartesian3.fromDegrees(c.lon, c.lat);
+        const legShown = shownOverHorizon(viewer, legAt);
         aoi.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
+          position: legAt,
           point: {
             pixelSize: 8,
             color: WHITE,
@@ -179,9 +188,11 @@ export function GlobeFx({ viewer }: { viewer: Cesium.Viewer | null }): null {
             outlineWidth: 1.5,
             distanceDisplayCondition: GLOBE_ONLY,
             disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            show: legShown,
           },
           label: {
             ...halo,
+            show: legShown,
             text: c.name,
             horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
             pixelOffset: new Cesium.Cartesian2(10, 0),
@@ -293,9 +304,11 @@ export function GlobeFx({ viewer }: { viewer: Cesium.Viewer | null }): null {
                 scale: icon.scale,
                 distanceDisplayCondition: GLOBE_ONLY,
                 disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                show: shownOverHorizon(viewer, here),
               },
               label: {
                 ...halo,
+                show: shownOverHorizon(viewer, here),
                 font: '600 12px "Source Sans 3", "Segoe UI", sans-serif',
                 text: a.label,
                 pixelOffset: new Cesium.Cartesian2(0, 20),

@@ -1681,6 +1681,11 @@
   color: #fff;
   font-weight: 700;
 }
+.tdock-gutter-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tdock-bar {
   position: absolute;
   top: 0;

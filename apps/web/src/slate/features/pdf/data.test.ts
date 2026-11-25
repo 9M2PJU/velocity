@@ -50,6 +50,8 @@ describe("pdf data", () => {
     expect(stype("TANKER")).toBe("Tanker");
     expect(stype(84)).toBe("Tanker");
     expect(stype(null)).toBe("Unknown");
+    expect(stype("?")).toBe("Unknown");
+    expect(stype(" - ")).toBe("Unknown");
   });
 
   it("finds the keyword's place and the hulls within 10 km, nearest first", () => {

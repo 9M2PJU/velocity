@@ -3,7 +3,13 @@
 // pin the pure helpers the Cesium overlay reads, so a future edit cannot
 // silently shift the stride or the chip fallback chain.
 import { describe, expect, it } from "vitest";
-import { TRACE_DOT_STEP, traceChipText, traceDotIndices } from "./selectionTrack.js";
+import * as Cesium from "cesium";
+import {
+  TRACE_DOT_STEP,
+  traceChipText,
+  traceDotIndices,
+  trailEnd,
+} from "./selectionTrack.js";
 
 describe("traceDotIndices", () => {
   it("dots every 11th recorded fix starting at index 0", () => {
@@ -32,5 +38,25 @@ describe("traceChipText", () => {
     expect(
       traceChipText({ callsign: "", registration: "", icao24: "", fallback: "8960F1" }),
     ).toBe("8960F1");
+  });
+});
+
+describe("trailEnd", () => {
+  const a = Cesium.Cartesian3.fromDegrees(8, 49, 11_000);
+  const b = Cesium.Cartesian3.fromDegrees(8.1, 49.1, 11_000);
+
+  it("writes the live end into Cesium's scratch instead of returning it untouched", () => {
+    // The scratch arrives holding some other entity's position.
+    const scratch = Cesium.Cartesian3.fromDegrees(4, 47, 0);
+    const out = trailEnd([a, b], scratch);
+    expect(out).toBe(scratch);
+    expect(Cesium.Cartesian3.equals(out!, b)).toBe(true);
+  });
+
+  it("returns a copy of the end without a scratch, and nothing for an empty trail", () => {
+    const out = trailEnd([a, b]);
+    expect(out).not.toBe(b);
+    expect(Cesium.Cartesian3.equals(out!, b)).toBe(true);
+    expect(trailEnd([])).toBeUndefined();
   });
 });

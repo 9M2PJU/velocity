@@ -12,6 +12,7 @@ import {
 } from "../globe/camera.js";
 import { useReducedMotion } from "../shell/useReducedMotion.js";
 import { apiFetch } from "../transport/http.js";
+import { emptyBriefLine } from "./briefLine.js";
 import {
   SectionLabel,
   Badge,
@@ -72,18 +73,21 @@ interface BriefResp {
 }
 
 // Cross-domain incident brief — global, or scoped to the active AOI's centre.
-async function fetchBrief(
-  center?: readonly number[],
-): Promise<BriefResp | null> {
+// A refusal comes back as its status (null: no answer at all), so the panel
+// can say the brief is unavailable instead of "loading…" forever: a keyless
+// box without ALLOW_UNAUTHENTICATED answers this compute route 503 every time.
+type BriefResult = { brief: BriefResp } | { status: number | null };
+async function fetchBrief(center?: readonly number[]): Promise<BriefResult> {
   try {
     const q = center ? `?lat=${center[1]}&lon=${center[0]}&radius_nm=300` : "";
     const res = await apiFetch(`/api/intel/brief${q}`);
-    if (!res.ok) return null;
-    return (await res.json()) as BriefResp;
+    if (!res.ok) return { status: res.status };
+    return { brief: (await res.json()) as BriefResp };
   } catch {
-    return null;
+    return { status: null };
   }
 }
+
 
 interface WatchChange {
   key: string;
@@ -154,6 +158,9 @@ export function IntelPanel({ viewer }: Props): JSX.Element {
   );
   const [jammingAlerts, setJammingAlerts] = useState<Alert[]>([]);
   const [brief, setBrief] = useState<BriefResp | null>(null);
+  const [briefFailed, setBriefFailed] = useState<number | null | undefined>(
+    undefined,
+  );
   const [watch, setWatch] = useState<WatchResp | null>(null);
 
   // Poll the dark-vessel tracker once a second. Cheap — it's an in-process Map.
@@ -197,8 +204,15 @@ export function IntelPanel({ viewer }: Props): JSX.Element {
     const center = activeAoi?.center;
     const tick = () => {
       fetchBrief(center)
-        .then((b) => {
-          if (!cancelled) setBrief(b);
+        .then((r) => {
+          if (cancelled) return;
+          // A failed poll keeps the brief already on screen.
+          if ("brief" in r) {
+            setBrief(r.brief);
+            setBriefFailed(undefined);
+          } else {
+            setBriefFailed(r.status);
+          }
         })
         .catch(() => {
           /* swallow — fetchBrief never rejects */
@@ -307,7 +321,7 @@ export function IntelPanel({ viewer }: Props): JSX.Element {
 
         {!brief || brief.incident_count === 0 ? (
           <p className="mono text-[10px] text-txt-3">
-            No cross-domain incidents{brief ? "" : " (loading…)"}.
+            {emptyBriefLine(brief !== null, briefFailed)}
           </p>
         ) : (
           <div className="space-y-2">

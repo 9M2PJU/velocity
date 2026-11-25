@@ -1,5 +1,6 @@
 import * as Cesium from "cesium";
 import { useDetected } from "../situations/detectedStore.js";
+import { shownOverHorizon } from "./horizon.js";
 
 // Footprint glow for the detected anchorage (Gotham situation pin: a red glow,
 // not a selection ring). Own CustomDataSource, rebuilt on store change; one
@@ -20,9 +21,12 @@ export function installDetected(viewer: Cesium.Viewer): () => void {
     ds.entities.removeAll();
     const det = useDetected.getState().det;
     if (det) {
+      const at = Cesium.Cartesian3.fromDegrees(det.lon, det.lat);
+      // Drawn without a depth test, so the globe must hide them explicitly.
+      const overHorizon = shownOverHorizon(viewer, at);
       ds.entities.add({
         id: "detected:footprint",
-        position: Cesium.Cartesian3.fromDegrees(det.lon, det.lat),
+        position: at,
         ellipse: {
           semiMajorAxis: det.r_km * 1000,
           semiMinorAxis: det.r_km * 1000,
@@ -36,6 +40,7 @@ export function installDetected(viewer: Cesium.Viewer): () => void {
           image: PIN,
           verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          show: overHorizon,
         },
         label: {
           text: `${det.n} vessels stationary`,
@@ -52,6 +57,7 @@ export function installDetected(viewer: Cesium.Viewer): () => void {
             Cesium.Color.fromCssColorString("#11181c").withAlpha(0.85),
           backgroundPadding: new Cesium.Cartesian2(6, 3),
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          show: overHorizon,
         },
       });
     }

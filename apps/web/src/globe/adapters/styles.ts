@@ -32,8 +32,8 @@ const HEX_TXT2 = "#8b98a8";
 // with only the exceptions in colour (emergency, dark vessel, search and
 // rescue stay red). Read per call so a scheme switch restyles on the next
 // update; the icon cache is keyed by colour, so both palettes coexist.
-const HEX_MONO = "#e8edee";
-function monoSymbology(): boolean {
+export const HEX_MONO = "#e8edee";
+export function monoSymbology(): boolean {
   return (
     typeof document !== "undefined" &&
     document.documentElement.dataset.theme === "slate"

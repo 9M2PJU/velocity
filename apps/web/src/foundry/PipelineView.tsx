@@ -28,6 +28,14 @@ import { dict } from "../shell/safeKeys.js";
 const COL_W = 200;
 const ROW_H = 68;
 const NODE_W = 156;
+
+/** A node's name, cut only when it would not fit. At 10.5px monospace a
+ *  character is ~6.3px, so the 156px box holds ~22 of them and the diamond's
+ *  middle line ~20; a flat 18 cut names that fit ("military_by_count…"). */
+export function nodeLabel(name: string, dataset: boolean): string {
+  const max = dataset ? 22 : 20;
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+}
 const NODE_H = 42;
 const PAD = 28;
 
@@ -970,9 +978,7 @@ export function PipelineView(): JSX.Element {
                         fontSize={10.5}
                         fill="var(--txt-0)"
                       >
-                        {n.name.length > 18
-                          ? `${n.name.slice(0, 17)}…`
-                          : n.name}
+                        {nodeLabel(n.name, n.type === "dataset")}
                       </text>
                       <text
                         x={NODE_W / 2}

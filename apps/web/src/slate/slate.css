@@ -807,8 +807,17 @@
   color: #e4e9ea;
   cursor: pointer;
   display: flex;
+  /* console.css styles the phone tab bar as `.ptabs button` (a column, with
+     18px padding round the icon), and this row sits inside a `.ptabs` too:
+     unpinned, the count badge wrapped under "Ops" and the icons fell out of
+     the row. */
+  flex-direction: row;
   align-items: center;
   gap: 7px;
+}
+.slate-shell .sl-ptabs .t > svg {
+  padding: 0;
+  background: none;
 }
 .slate-shell .sl-ptabs .t.on {
   color: #5aa9ff;
@@ -1058,7 +1067,9 @@
 }
 .slate-shell .sl-ptabs .t {
   padding: 0 2px;
-  margin-right: 5px;
+  /* Room between tabs now they lay out as a row (they were stacked columns,
+     which is what this 5px margin was tuned for). */
+  margin-right: 16px;
   gap: 6px;
 }
 .slate-shell .sit.sl-tall {

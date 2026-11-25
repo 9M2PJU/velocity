@@ -45,6 +45,21 @@ describe("fetchRuntimeConfig", () => {
     await expect(p).resolves.toEqual({ buildId: "x" });
   });
 
+  it("retries when the attempt's timeout cuts off the body after the headers", async () => {
+    vi.useFakeTimers();
+    const cutOff = {
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.reject(new DOMException("signal timed out", "TimeoutError")),
+    } as unknown as Response;
+    mocked.mockResolvedValueOnce(cutOff).mockResolvedValueOnce(ok);
+    const p = fetchRuntimeConfig();
+    await vi.advanceTimersByTimeAsync(2100);
+    await expect(p).resolves.toEqual({ buildId: "x" });
+    expect(mocked).toHaveBeenCalledTimes(2);
+  });
+
   it("fails fast on a 4xx, which no amount of waiting fixes", async () => {
     mocked.mockResolvedValue(status(404));
     await expect(fetchRuntimeConfig()).rejects.toThrow(

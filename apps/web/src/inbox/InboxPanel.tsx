@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { mergeReasonText } from "./mergeReason.js";
 import { clampCursor, moveCursor } from "./queueCursor.js";
 import type * as Cesium from "cesium";
 import { useAlerts, useSelection } from "../state/stores.js";
@@ -391,7 +392,7 @@ export function InboxPanel({
                   {c.a_name ?? c.id_a} ↔ {c.b_name ?? c.id_b}
                 </div>
                 <div className="mono text-[10px] text-txt-3">
-                  {c.reason} · {Math.round(c.score * 100)}%
+                  {mergeReasonText(c.reason)} · {Math.round(c.score * 100)}%
                 </div>
                 <div className="flex items-center gap-2 mt-1">
                   <Btn size="sm" onClick={() => decideMerge(c, "approve")}>

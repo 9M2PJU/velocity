@@ -45,6 +45,45 @@ export function farFor(rank: number): number {
   return 2_500_000;
 }
 
+/** A label's on-screen box, centred on (x, y), in CSS pixels. */
+export interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Gap kept between two names, in CSS pixels. */
+const LABEL_GAP_PX = 12;
+
+/** Which labels to draw: walk them in priority order (lowest LABELRANK first)
+ *  and keep each one that does not overlap a label already kept. `null` is a
+ *  label that is not on screen and reserves no space. Without this every
+ *  rank-2 country drew at world height, so IRAN ran into PAKISTAN and PORTUGAL
+ *  into SPAIN. */
+export function declutter(boxes: ReadonlyArray<LabelBox | null>): boolean[] {
+  const kept: LabelBox[] = [];
+  return boxes.map((b) => {
+    if (!b) return false;
+    const hit = kept.some(
+      (k) =>
+        Math.abs(k.x - b.x) * 2 < k.w + b.w + LABEL_GAP_PX &&
+        Math.abs(k.y - b.y) * 2 < k.h + b.h + LABEL_GAP_PX,
+    );
+    if (hit) return false;
+    kept.push(b);
+    return true;
+  });
+}
+
+/** How squarely a point's surface faces the camera (cosine) before its name is
+ *  drawn. Nearer the limb a label straddles the horizon and the globe's depth
+ *  test cuts it in half (CANADA drew as "CAN"). */
+export const MIN_FACING = 0.3;
+
+const FONT = '600 24px "Source Sans 3", "Segoe UI", sans-serif';
+const LABEL_H_PX = 28;
+
 /** The copy's letter-spaced place names, drawn as map labels so they move
  *  with the globe (an HTML overlay re-placed from the camera lagged and slid
  *  during a pan). Each country is pinned to one fixed point. */
@@ -58,21 +97,75 @@ export function SlatePlaces({
     const ds = new Cesium.CustomDataSource("__slate_places");
     const added = viewer.dataSources.add(ds);
     let live = true;
+    // In rank order, as the rows ship: the declutter keeps the first it meets.
+    const placed: {
+      entity: Cesium.Entity;
+      pos: Cesium.Cartesian3;
+      far: number;
+      w: number;
+    }[] = [];
+    let lastView: Cesium.Matrix4 | null = null;
+    let lastRun = 0;
+    const ell = Cesium.Ellipsoid.WGS84;
+    const normal = new Cesium.Cartesian3();
+    const toCam = new Cesium.Cartesian3();
+    const relayout = (): void => {
+      if (viewer.isDestroyed() || !placed.length) return;
+      const scene = viewer.scene;
+      const cam = scene.camera;
+      // Only when the camera moved, and at most ten times a second: this runs
+      // from postRender, and an unchanged view must not trigger a render.
+      const now = performance.now();
+      if (lastView && Cesium.Matrix4.equals(lastView, cam.viewMatrix)) return;
+      if (now - lastRun < 100) {
+        scene.requestRender();
+        return;
+      }
+      lastRun = now;
+      lastView = Cesium.Matrix4.clone(cam.viewMatrix, lastView ?? undefined);
+      const boxes = placed.map((p) => {
+        if (Cesium.Cartesian3.distance(cam.positionWC, p.pos) > p.far)
+          return null;
+        ell.geodeticSurfaceNormal(p.pos, normal);
+        Cesium.Cartesian3.subtract(cam.positionWC, p.pos, toCam);
+        Cesium.Cartesian3.normalize(toCam, toCam);
+        if (Cesium.Cartesian3.dot(normal, toCam) < MIN_FACING) return null;
+        const win = Cesium.SceneTransforms.worldToWindowCoordinates(
+          scene,
+          p.pos,
+        );
+        return win ? { x: win.x, y: win.y, w: p.w, h: LABEL_H_PX } : null;
+      });
+      const show = declutter(boxes);
+      let changed = false;
+      placed.forEach((p, i) => {
+        if (p.entity.show !== show[i]) {
+          p.entity.show = show[i]!;
+          changed = true;
+        }
+      });
+      if (changed) scene.requestRender();
+    };
+    const offRender = viewer.scene.postRender.addEventListener(relayout);
     void import("./countryLabels.json").then((mod) => {
       if (!live || viewer.isDestroyed()) return;
       const fill = Cesium.Color.fromCssColorString("rgba(230,236,240,.86)");
       const shadow = Cesium.Color.BLACK.withAlpha(0.65);
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (ctx) ctx.font = FONT;
       for (const [t, rank, flat] of mod.default as unknown as Row[]) {
         const pts: { x: number; y: number }[] = [];
         for (let i = 0; i + 1 < flat.length; i += 2)
           pts.push({ x: flat[i]! / 8, y: flat[i + 1]! / 8 });
         const at = pickLabel(pts);
         if (!at) continue;
-        ds.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(at.x, at.y),
+        const text = t.toUpperCase().split("").join(" ");
+        const pos = Cesium.Cartesian3.fromDegrees(at.x, at.y);
+        const entity = ds.entities.add({
+          position: pos,
           label: {
-            text: t.toUpperCase().split("").join(" "),
-            font: '600 24px "Source Sans 3", "Segoe UI", sans-serif',
+            text,
+            font: FONT,
             fillColor: fill,
             outlineColor: shadow,
             outlineWidth: 3,
@@ -85,11 +178,19 @@ export function SlatePlaces({
             ),
           },
         });
+        placed.push({
+          entity,
+          pos,
+          far: farFor(rank),
+          w: ctx ? ctx.measureText(text).width : text.length * 9,
+        });
       }
+      lastView = null;
       viewer.scene.requestRender();
     });
     return () => {
       live = false;
+      offRender();
       void added.then(() => {
         if (!viewer.isDestroyed()) viewer.dataSources.remove(ds, true);
       });
