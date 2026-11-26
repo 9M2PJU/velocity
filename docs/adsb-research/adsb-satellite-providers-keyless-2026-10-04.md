@@ -4,7 +4,7 @@
 resolvers, Wayback CDX. Marketing pages were not trusted for auth claims. **No data endpoints were
 called** — docs only.
 **Companion docs:** `adsb-aggregators/alt-free-adsb-apis-2026-10-04.md` (terrestrial keyless tier),
-`adsb-oceanic-nat-pacific-open-access.md` (Aireon/NAT), `docs/adsb-keyless-ocean-coverage.md`.
+`adsb-oceanic-nat-pacific-open-access.md` (removed, in git history) (Aireon/NAT), `docs/adsb-keyless-ocean-coverage.md`.
 
 ---
 

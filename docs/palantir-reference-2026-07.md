@@ -10,7 +10,7 @@ what ours contains, and where the gap is — so design arguments start from evid
 
 Companion documents:
 
-- `docs/perf-baseline-2026-07-27.md` / `docs/perf-results-2026-07-27.md` — the measured
+- `docs/perf-baseline-2026-07-27.md` (removed, in git history) / `docs/perf-results-2026-07-27.md` (removed, in git history) — the measured
   before/after this reference motivated.
 - `docs/decisions.md` — the operator decisions that constrain what we may copy.
 

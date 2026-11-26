@@ -148,6 +148,9 @@ async def test_fetch_reads_the_pages_own_request_through_the_browser_tier(
         return httpx.Response(200, content=_body(_rec()), request=httpx.Request("GET", url))
 
     monkeypatch.setattr("app.browser_fetch.fetch", fake_fetch)
+    # fetch() ages fixes against the wall clock; pin it to the body's server
+    # clock or the fixture goes stale 15 minutes after SERVER_NOW and is dropped.
+    monkeypatch.setattr(adsb_adsbx.time, "time", lambda: SERVER_NOW)
     ac, stats = await adsb_adsbx.fetch()
     assert calls == [(adsb_adsbx.PAGE_URL, "re-api/?binCraft")]
     assert [a["hex"] for a in ac] == ["a76f43"]

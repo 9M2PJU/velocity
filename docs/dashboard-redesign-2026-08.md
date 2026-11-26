@@ -25,7 +25,7 @@ hand: layer ids and titles from `registry/defaults.ts` joined to folders from
 
 Reference: `docs/palantir-reference-2026-07.md`. Prior design authority:
 `docs/frontend.md` (five-zone layout, aesthetic rules),
-`docs/velocity-visual-reskin-plan.md` (IA restructure, anti-AI-slop check),
+`docs/velocity-visual-reskin-plan.md` (removed, in git history) (IA restructure, anti-AI-slop check),
 `docs/decisions.md` (every guarded behaviour).
 
 > **A note on the missing spec.** A design document numbered `§6.0-§6.7 / §7 / §8`
@@ -59,7 +59,7 @@ Velocity has more capability than navigation. Measured from source:
 Two persona waves reached the same verdict independently: capability that is
 _"reachable but invisible"_, that _"fails silently"_, with _"no in-app way to
 discover"_ a degraded feed. Finding six of
-`docs/user-feedback-personas-2026-07.md` is titled **"Built-but-unreachable
+`docs/user-feedback-personas-2026-07.md` (removed, in git history) is titled **"Built-but-unreachable
 capability keeps not converting."**
 
 **What is already right and must not be disturbed:** the shell is already
@@ -319,7 +319,7 @@ many objects is not a faster renderer, it is _changing what you load per layer
 based on how much there is_. The measured evidence agrees: the largest layer on
 screen was **NASA FIRMS at 14,818 fire detections**, an off-by-default long-tail
 layer costing exactly what the primary feed costs
-(`docs/perf-results-2026-07-27.md:186-206`). The Layers panel therefore surfaces
+(`docs/perf-results-2026-07-27.md:186-206` (removed, in git history)). The Layers panel therefore surfaces
 a per-layer loading method and flags the largest layer in view. Building the
 loader behind it is a separate, measured decision.
 

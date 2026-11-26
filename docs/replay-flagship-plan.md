@@ -372,7 +372,7 @@ independent reasons converged on the same answer:
    fixes and interpolates _between_ them for smoothness, which is a
    different thing from inventing a fix that was never observed.
 2. **This exact behavior was already stress-tested and praised, not flagged.**
-   `docs/velocity-stress-test-warsim-2026-06-20.md:248` records a 24h replay
+   `docs/velocity-stress-test-warsim-2026-06-20.md:248` (removed, in git history) records a 24h replay
    PASS that explicitly cites "real `SampledPositionProperty` interpolation"
    as correct behavior (sampled tracks traveling 78-337 km). Nothing in that
    pass, or since, called this a defect.

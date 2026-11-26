@@ -164,7 +164,7 @@ Not re-listed; the open items are already enumerated with evidence:
   Copernicus STAC collection id), and **the tier-to-tier join (T0 observation ↔
   T2 filing about the same object) not built**. That join is the single feature
   that separates an object view from a map tooltip.
-- `docs/honesty-wave-2026-08-30.md` "Still open": 18 of 26 phases, largest being
+- `docs/honesty-wave-2026-08-30.md` (removed, in git history) "Still open": 18 of 26 phases, largest being
   archive contiguity, the replay-window map gesture, and photo geolocation's
   missing surface.
 - `git log --since=2026-08-30`: 19 commits, all security/release/website/basemap.

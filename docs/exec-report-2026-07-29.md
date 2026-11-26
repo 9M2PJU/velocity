@@ -1,6 +1,6 @@
 # Overnight execution report, 2026-07-29
 
-Against `docs/plan-50-2026-07-29.md`, on `overnight-provenance-answers-2026-07-29`
+Against `docs/plan-50-2026-07-29.md` (removed, in git history), on `overnight-provenance-answers-2026-07-29`
 (branched from `perf-annotate-sidecars-2026-07-27`; see §6).
 
 **Headline: 34 of 50 items landed, all three operator-reported defects fixed,

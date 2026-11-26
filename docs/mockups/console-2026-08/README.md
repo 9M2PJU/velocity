@@ -272,7 +272,7 @@ backend and `pnpm dev` both live:
 | longtasks                     | p50 70/min                                   |
 | drainMsLast                   | p95 20.8 ms                                  |
 
-**The remedy this plan was built on is already done.** `docs/perf-results-2026-07-27.md:221-227`
+**The remedy this plan was built on is already done.** `docs/perf-results-2026-07-27.md:221-227` (removed, in git history)
 names the fix as "extend `PrimitiveEntityLayer` to the other ~45 layers". Counted
 live in the browser with every toggle on:
 
@@ -325,7 +325,7 @@ experiment before writing the code.
    Nine `infra.*` layers carry nine distinct `?category=` URLs, so the gate
    spreads them but cannot dedupe them.
 
-**Do not cite `docs/perf-results-2026-07-27.md` as the plan for this.** Its
+**Do not cite `docs/perf-results-2026-07-27.md` (removed, in git history) as the plan for this.** Its
 remedy shipped and its 5-7 fps figure no longer reproduces (p50 renders/sec is
 55). The next pass starts from the four items above, with the DataSource count
 already eliminated.

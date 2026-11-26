@@ -12,8 +12,8 @@ HEAD only** (never a position payload). Read a provider's README is not
 verification; the ADS-B Exchange case in `docs/decisions.md:758-761` is why.
 
 **Relationship to existing work.** This does **not** overturn the standing finding
-in `docs/adsb-keyless-ocean-coverage.md` or `docs/adsb-keyless-endpoints-ranked-2026-10-04.md`
-that no keyless *ground-grid* endpoint has ocean coverage. That finding is
+in `docs/adsb-keyless-ocean-coverage.md` or `docs/adsb-keyless-endpoints-ranked-2026-10-04.md` (removed, in git history)
+that no keyless _ground-grid_ endpoint has ocean coverage. That finding is
 untouched and remains correct. What is new here is a **second axis**: national
 maritime authority networks, which are the one class of keyless source that is
 neither a volunteer rooftop grid nor an aggregator.
@@ -25,14 +25,14 @@ neither a volunteer rooftop grid nor an aggregator.
 **This is the only genuinely unknown keyless source found. The repo has zero
 mentions of it** (`grep -ri 'marinecadastre\|ocmgeodatastor\|noaaocm'` → 0 hits).
 
-| | |
-| --- | --- |
-| **Operator** | US Coast Guard **NAIS** (Nationwide AIS) → NOAA Marine Cadastre / BOEM |
+|                  |                                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Operator**     | US Coast Guard **NAIS** (Nationwide AIS) → NOAA Marine Cadastre / BOEM                                                                                             |
 | **Own network?** | **YES** — a purpose-built US federal receiver network, not an aggregator. Acknowledgement in the dataset readme is literally "U.S. Coast Guard Navigation Center". |
-| **Key / login** | **NONE.** Anonymous Azure blob. Verified below. |
-| **License** | **CC0 1.0 Universal** — the most permissive license in this entire report, and the only one. |
-| **Format** | GeoParquet 1.0.0, Snappy, WKB point geometry, WGS84, UTC, downsampled to whole minute |
-| **Cadence** | Archive, not live. Daily broadcast points; monthly vessel tracks. |
+| **Key / login**  | **NONE.** Anonymous Azure blob. Verified below.                                                                                                                    |
+| **License**      | **CC0 1.0 Universal** — the most permissive license in this entire report, and the only one.                                                                       |
+| **Format**       | GeoParquet 1.0.0, Snappy, WKB point geometry, WGS84, UTC, downsampled to whole minute                                                                              |
+| **Cadence**      | Archive, not live. Daily broadcast points; monthly vessel tracks.                                                                                                  |
 
 Verified anonymous (index + HEAD only, **no payload downloaded**):
 
@@ -52,7 +52,7 @@ Working keyless paths:
 - AccessAIS order tool — `https://marinecadastre.gov/accessais/` (map-driven custom extracts, ~2 GB cap, zipped CSV)
 
 **Why this matters for the ocean question.** `Zone15`/`Zone16`/`Zone17` are
-1.5–1.8 GB *per month* — these are the Hawaii / Guam / Pacific-remote EEZ
+1.5–1.8 GB _per month_ — these are the Hawaii / Guam / Pacific-remote EEZ
 scraps, i.e. exactly the water where every keyless live feed measured zero.
 NAIS is a **federal** network with receivers the volunteer grid does not have.
 It is archive data, so it cannot feed a live globe — but it is the strongest
@@ -110,24 +110,24 @@ egress problem, not a gate.** Worth re-testing from another address.
   (`client_id`/`client_secret` from a registered account). Only the **raw TCP
   socket** is registration-free. Since `OpenWaters` already ingests a BarentsWatch
   aggregate (1.9k, per `ais_pipeline/providers.py:395`), adding the socket would
-  be a *dedup* question, not a coverage win — unless the satellite/offshore
+  be a _dedup_ question, not a coverage win — unless the satellite/offshore
   rows are genuinely absent from OpenWaters' accepted longitude window.
 
 ---
 
 ## 3. Other national authority networks surveyed
 
-| Provider | Own network | Keyless? | Verdict |
-| --- | --- | --- | --- |
-| **USCG NAIS / Marine Cadastre** | yes (federal) | **YES**, CC0 | **Use it** — §1, archive |
-| **Kystverket (Norway)** | yes + **satellites** | **YES** (raw TCP only) | **Re-test from another egress** — §2 |
-| **Digitraffic / Fintraffic (Finland)** | yes (state) | YES (`meri.digitraffic.fi/api/ais/v1/vessels`) | Already in pipeline (Baltic, 30 s). Regional only. |
-| **Kystdatahuset (Norway)** | yes | YES, GeoJSON | Already polled by `ais_keyless`. |
-| **AMSA (Australia)** | yes (CTS, terrestrial **+ satellite**) | Portal is free; monthly zipped shapefiles | **Archive, worth a look** — covers all of Australia's SAR region incl. Great Australian Bight / Bass Strait, i.e. ocean water. `operations.amsa.gov.au/spatial/DataServices/DigitalData` |
-| **Danish Maritime Authority** | yes (shore-based, now under Danish Emergency Mgmt Agency) | Historical CSV free; live access is a request form | Historical only. `dma.dk/safety-at-sea/navigational-information/ais-data` |
-| **Japan Coast Guard** | yes | No public position API found | — |
-| **Korea KCG** | yes | No public position API found | — |
-| **Rijkswaterstaat (NL)** | yes | No public AIS position API found | — |
+| Provider                               | Own network                                               | Keyless?                                           | Verdict                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **USCG NAIS / Marine Cadastre**        | yes (federal)                                             | **YES**, CC0                                       | **Use it** — §1, archive                                                                                                                                                                 |
+| **Kystverket (Norway)**                | yes + **satellites**                                      | **YES** (raw TCP only)                             | **Re-test from another egress** — §2                                                                                                                                                     |
+| **Digitraffic / Fintraffic (Finland)** | yes (state)                                               | YES (`meri.digitraffic.fi/api/ais/v1/vessels`)     | Already in pipeline (Baltic, 30 s). Regional only.                                                                                                                                       |
+| **Kystdatahuset (Norway)**             | yes                                                       | YES, GeoJSON                                       | Already polled by `ais_keyless`.                                                                                                                                                         |
+| **AMSA (Australia)**                   | yes (CTS, terrestrial **+ satellite**)                    | Portal is free; monthly zipped shapefiles          | **Archive, worth a look** — covers all of Australia's SAR region incl. Great Australian Bight / Bass Strait, i.e. ocean water. `operations.amsa.gov.au/spatial/DataServices/DigitalData` |
+| **Danish Maritime Authority**          | yes (shore-based, now under Danish Emergency Mgmt Agency) | Historical CSV free; live access is a request form | Historical only. `dma.dk/safety-at-sea/navigational-information/ais-data`                                                                                                                |
+| **Japan Coast Guard**                  | yes                                                       | No public position API found                       | —                                                                                                                                                                                        |
+| **Korea KCG**                          | yes                                                       | No public position API found                       | —                                                                                                                                                                                        |
+| **Rijkswaterstaat (NL)**               | yes                                                       | No public AIS position API found                   | —                                                                                                                                                                                        |
 
 ---
 
@@ -135,7 +135,7 @@ egress problem, not a gate.** Worth re-testing from another address.
 
 **a) `marinesia.com` is NOT keyless.** The Open Data Stack Exchange answer
 ("It's totally free, no need base station to get API key") is a **misreading**:
-"no need base station" refers to *not needing your own AIS base station*, not to
+"no need base station" refers to _not needing your own AIS base station_, not to
 the API key. `marinesia.com/docs` shows the key is a **required query
 parameter** on every documented call:
 `GET https://api.marinesia.com/api/v1/vessel/{mmsi}/location/latest?key=YOUR_API_KEY`.
@@ -161,7 +161,7 @@ Vietnamese-coverage mirror at all** — it is a Vietnamese-operated node that
 **re-publishes other people's global aggregators**. That is a stronger and more
 precise explanation for its tiny measured marginal contribution (45 aircraft /
 9 ocean) than "8 stations in Vietnam" is. Worth patching that line: the 8
-stations explain *where the hardware is*, not *why the feed is a mirror* — the
+stations explain _where the hardware is_, not _why the feed is a mirror_ — the
 feeder-docker list explains the mirror.
 
 ---
@@ -170,7 +170,7 @@ feeder-docker list explains the mirror.
 
 The task asked for flight-tracking too. Result: **no new keyless aviation
 endpoint found** that isn't already in
-`docs/adsb-keyless-endpoints-ranked-2026-10-04.md`.
+`docs/adsb-keyless-endpoints-ranked-2026-10-04.md` (removed, in git history).
 
 Checked and rejected:
 

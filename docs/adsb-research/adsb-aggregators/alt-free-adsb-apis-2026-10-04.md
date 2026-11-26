@@ -3,7 +3,7 @@
 **Date:** 2026-10-04 · **Method:** Provider docs, GitHub orgs/repos, licence files, comparative tables.
 **Scope:** Flight-tracking services _other than_ FlightRadar24, FlightAware, Radarbox, ADS-B Exchange, OpenSky.
 **Companion docs:** `adsb-keyless-endpoints.md` (GitHub code-search of consumer projects),
-`adsb_keyless_refresh_rates.md` (refresh cadence), `docs/adsb-aggregators-2025-2026.md` (ADSBiq/RETINA).
+`adsb_keyless_refresh_rates.md` (refresh cadence), `docs/adsb-aggregators-2025-2026.md` (removed, in git history) (ADSBiq/RETINA).
 This doc adds the **provider-side view**: official endpoint contracts, auth reality, rate limits,
 licences, and dead ends.
 

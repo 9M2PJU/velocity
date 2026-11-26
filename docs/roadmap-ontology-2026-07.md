@@ -150,7 +150,7 @@ Measured 2026-07-07 (`git status`): the branch `sense-making-cycle` holds
 is untracked**: `apps/api/tests/test_invariants.py`,
 `apps/web/src/globe/invariants.test.ts`, `scripts/verify.sh`,
 `scripts/kill-port.sh`, `docs/decisions.md`,
-`docs/harness-bitter-lesson-audit.md`, the modified `CLAUDE.md`, the
+`docs/harness-bitter-lesson-audit.md` (removed, in git history), the modified `CLAUDE.md`, the
 screenshot scripts, `docs/media/`, and this document. A lost working tree
 loses the guards that keep every operator decision enforced.
 
@@ -162,7 +162,7 @@ loses the guards that keep every operator decision enforced.
 
 ### Phase 1 — The ontology gets a local spine — ✅ DONE 2026-07-07
 
-Shipped (as-built spec: `docs/ontology-local-spine-plan.md`; rationale:
+Shipped (as-built spec: `docs/ontology-local-spine-plan.md` (removed, in git history); rationale:
 `docs/decisions.md#ontology-local-first-store-2026-07-07`). Evidence: 718
 backend tests + the `test_ontology_local.py` guard green, `scripts/verify.sh`
 ALL GREEN, every `/api/ontology/*` + situations + maps route serving data on a
@@ -195,7 +195,7 @@ source, confidence, observed_at, valid_until, derivation)` feeding a
 - Guard: `tests/test_ontology_local.py` — boot with no Supabase, upsert,
   assert two assertions from two sources coexist with distinct provenance.
 
-**Concrete spec (starting point for `docs/ontology-local-spine-plan.md`):**
+**Concrete spec (starting point for `docs/ontology-local-spine-plan.md` (removed, in git history)):**
 
 ```sql
 -- apps/api data dir, SQLite, WAL, same idiom as app/history.py
