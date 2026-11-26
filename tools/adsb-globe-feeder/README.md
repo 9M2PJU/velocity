@@ -42,7 +42,7 @@ node index.js
 Then point the OSINT backend at it (in `.env`), appended to the keyless feeds:
 
 ```
-ADSB_FEED_URLS=https://globe.theairtraffic.com/data/aircraft.json,https://skylink.hpradar.com/data/aircraft.json,https://api.adsb.lol/v2/point/0/0/20000,http://127.0.0.1:8090/aircraft.json
+ADSB_FEED_URLS=https://skylink.hpradar.com/data/aircraft.json,http://127.0.0.1:8090/aircraft.json
 ```
 
 The backend rotates one feed per cycle, so the sidecar is just one more

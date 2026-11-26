@@ -18,10 +18,19 @@ changing BOTH the guard and this file.
   → `tests/test_adsb_hot_blob.py`
 - Internal consumers call `global_snapshot()`, never the `adsb_global()` route
   handler in-process. → `tests/test_invariants.py`
-- Global snapshot carries **≥8 000 aircraft** (~13 k normal): OpenSky breadth
-  (1 pull/UTC-day, cached) + the adsb.lol planet-radius firehose
-  (`/v2/point/0/0/20000`, measured 11 441 on 2026-08-21) + grid overlay
-  (densify only). airplanes.live is BANNED at the application level from this
+- Global snapshot carries **≥8 000 aircraft** (~13 k normal): the `:8090`
+  sidecar, OpenSky breadth (1 pull/UTC-day, cached), the readsb mirrors and FR24,
+  + grid overlay (densify only). adsb.lol's planet-radius query
+  (`/v2/point/0/0/20000`) is CLOSED (403 "radius exceeds 250 NM", 2026-11-26)
+  and gone from every list. adsb.lol publishes a quota (500/day anonymous,
+  7,200 with a feeder key in `ADSB_LOL_API_KEY`); `app/upstream_policy.py`
+  enforces it (the day's count persists to `<data dir>/adsb-lol-quota.json`
+  across restarts), sends an honest UA, honours Retry-After and keeps the key
+  off any redirect hop that leaves api.adsb.lol — as event hooks on the shared
+  client AND the feed poller's sync client, so every hop is policed. The grid,
+  anchor and AOI tiers use `grid_hosts()` (no keyless adsb.lol). The military
+  and emergency layers take positions from the snapshot, not upstream verbs.
+  → `tests/test_upstream_policy.py`. airplanes.live is BANNED at the application level from this
   egress — its 403 body carries a contact address, not a challenge — so it is
   last in `_HEAD_HOSTS` and gone from `_FIREHOSE_URLS`. It is NOT deleted — a
   ban is per-deployment, so the operator switches it off with

@@ -110,10 +110,10 @@ async def _direct_point(lat: float, lon: float, radius_nm: int) -> dict[str, Any
     # Imported lazily: adsb imports nothing from us, but we touch its module
     # globals and the routes package is wired at app start.
     from app.routes.adsb import (  # noqa: PLC0415
-        _HEAD_HOSTS,
         _UPSTREAM_SEMAPHORE,
         _aircraft_geojson,
         _primary_host_idx,
+        grid_hosts,
     )
 
     client = get_client()
@@ -122,11 +122,15 @@ async def _direct_point(lat: float, lon: float, radius_nm: int) -> dict[str, Any
     # instant snapshot subset. The background warmer keeps retrying so a
     # transiently-throttled AOI upgrades to a fresh direct fetch within a cycle.
     timeout = httpx.Timeout(4.0, connect=3.0)
+    # grid_hosts(), the same list _primary_host_idx takes its modulus over: keyless
+    # adsb.lol is left out because the background warmer retries AOIs and would
+    # spend its 500/day quota (app/upstream_policy.py).
+    hosts = grid_hosts()
     primary = _primary_host_idx(lat, lon)
-    hosts_to_try = min(2, len(_HEAD_HOSTS))
+    hosts_to_try = min(2, len(hosts))
     async with _UPSTREAM_SEMAPHORE:
         for offset in range(hosts_to_try):
-            host = _HEAD_HOSTS[(primary + offset) % len(_HEAD_HOSTS)]
+            host = hosts[(primary + offset) % len(hosts)]
             url = f"{host}/v2/point/{lat}/{lon}/{radius_nm}"
             try:
                 r = await client.get(url, timeout=timeout)

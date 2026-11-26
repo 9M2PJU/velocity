@@ -146,9 +146,7 @@ class Settings(BaseSettings):
     adsb_adsbx_adsc_enabled: bool = False
     adsb_adsbx_adsc_interval_s: float = 90.0
     adsb_feed_urls: str = (
-        "https://globe.theairtraffic.com/data/aircraft.json,"
-        "https://skylink.hpradar.com/data/aircraft.json,"
-        "https://api.adsb.lol/v2/point/0/0/20000"  # ADSBx-v2 'ac' key, ~12.5k global
+        "https://skylink.hpradar.com/data/aircraft.json"
     )
     # Per-feed poll cadence. Full readsb aircraft.json MIRRORS are CDN-ish files
     # refreshed ~1 s (tar1090 itself polls them ~1 s), so polling each every
@@ -186,6 +184,11 @@ class Settings(BaseSettings):
     # entry in docs/decisions.md is about. So the code keeps the host and the
     # operator switches it off here.
     adsb_disabled_hosts: str = ""
+    # adsb.lol API key (sent as x-api-key on api.adsb.lol). Anonymous use is
+    # 500 requests/day per IP; a key earned by FEEDING adsb.lol raises it to
+    # 7,200/day (www.adsb.lol/docs/open-data/api). app/upstream_policy.py
+    # enforces whichever applies.
+    adsb_lol_api_key: str = ""
 
     # Keyless Google Earth 3D (app/rocktree.py) is OFF unless
     # GOOGLE_3D_KEYLESS is set; ENABLE_GOOGLE_3D (the licensed stream) must

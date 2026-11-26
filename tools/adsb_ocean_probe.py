@@ -214,27 +214,17 @@ PROVIDERS: list[Provider] = [
     # budget the running app's own OpenSky tier depends on, so this script never
     # touches it. For that baseline read the app's already-built snapshot
     # (`/api/adsb/global`) instead -- zero upstream cost.
-    Provider(
-        "adsb.lol firehose (/v2/point/0/0/20000)",
-        "https://api.adsb.lol/v2/point/0/0/20000",
-    ),
+    # adsb.lol planet-radius queries removed 2026-11-26: closed ("radius exceeds
+    # 250 NM") and each try spends the 500/day anonymous quota.
     Provider("adsb.fi snapshot", "https://opendata.adsb.fi/api/v2/snapshot"),
     Provider("adsb.lol /v2/mil", "https://api.adsb.lol/v2/mil"),
     Provider(
         "airplanes.live /v2/point/0/0/20000",
         "https://api.airplanes.live/v2/point/0/0/20000",
     ),
-    Provider(
-        "tar1090 mirror globe.theairtraffic",
-        "https://globe.theairtraffic.com/data/aircraft.json",
-    ),
     Provider("hpradar mirror", "https://skylink.hpradar.com/data/aircraft.json"),
     Provider("adsb.one /v2/point", "https://api.adsb.one/v2/point/0/0/20000"),
     Provider("adsbexchange (hosted)", "https://www.adsbexchange.com/api/aircraft/json"),
-    # README-documented mirror, no key, no credits. Served by the ops manager's
-    # own worker; the README ships the exact URLs it currently advertises.
-    Provider("ADSB.lol ops-manager mirror", "https://ops-manager.adsb.lol/api/v2/point/0/0/20000"),
-    Provider("adsb.lol README mirror (api.2)", "https://api.2.adsb.lol/v2/point/0/0/20000"),
 ]
 
 

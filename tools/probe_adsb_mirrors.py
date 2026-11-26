@@ -45,7 +45,6 @@ UA = (
 # the currently-configured feeds (baseline sanity).
 CANDIDATES = [
     # readsb/tar1090 open mirrors (no key, no Cloudflare) — the "tar1090 way".
-    "https://globe.theairtraffic.com/data/aircraft.json",
     "https://skylink.hpradar.com/data/aircraft.json",
     "https://hpradar.com/data/aircraft.json",
     "https://radar.fdy.cz/data/aircraft.json",
@@ -53,7 +52,7 @@ CANDIDATES = [
     "https://tar1090.adsb.im/data/aircraft.json",
     "https://adsbexchange.com/data/aircraft.json",
     # ADSBx-v2 API hosts — /v2/point/0/0/20000 is the whole-globe snapshot quirk.
-    "https://api.adsb.lol/v2/point/0/0/20000",
+    "https://api.adsb.lol/v2/point/51.5/0/250",
     "https://api.airplanes.live/v2/point/0/0/20000",
     "https://api.adsb.fi/v2/point/0/0/20000",
     "https://api.adsb.one/v2/point/0/0/20000",

@@ -118,6 +118,18 @@ def _isolate_ontology_db(tmp_path: Path) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_upstream_quota(tmp_path: Path) -> Iterator[None]:
+    """The adsb.lol day count persists to the data dir; keep tests off the real one."""
+    from app import upstream_policy
+
+    upstream_policy.override_state_path(str(tmp_path / "adsb-lol-quota.json"))
+    upstream_policy._blocked_until.clear()
+    yield
+    upstream_policy.override_state_path(None)
+    upstream_policy._blocked_until.clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_foundry_db(tmp_path: Path) -> Iterator[None]:
     """Point the Foundry store at a per-test temp file (mirrors ontology)."""
     from app.foundry import store as foundry_store

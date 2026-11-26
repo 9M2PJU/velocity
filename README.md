@@ -5,7 +5,7 @@ it sees, so you can rewind to any past moment. No API keys, no account.
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0-orange.svg)](./LICENSE)
 [![Version](https://img.shields.io/github/v/release/AndrewCTF/velocity?label=release&color=blue)](https://github.com/AndrewCTF/velocity/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-3338%20passing-brightgreen.svg)](#tests)
+[![Tests](https://img.shields.io/badge/tests-3398%20passing-brightgreen.svg)](#tests)
 [![No keys required](https://img.shields.io/badge/API%20keys-optional-success.svg)](#data-feeds)
 [![AndrewCTF/velocity MCP server](https://glama.ai/mcp/servers/AndrewCTF/velocity/badges/score.svg)](https://glama.ai/mcp/servers/AndrewCTF/velocity)
 
@@ -374,10 +374,14 @@ Running readsb, ultrafeeder or tar1090? Point `ADSB_FEED_URLS` at its
 defaults if you still want them:
 
 ```bash
-ADSB_FEED_URLS=http://192.168.1.20:8080/data/aircraft.json,https://globe.theairtraffic.com/data/aircraft.json,https://skylink.hpradar.com/data/aircraft.json,https://api.adsb.lol/v2/point/0/0/20000
+ADSB_FEED_URLS=http://192.168.1.20:8080/data/aircraft.json,https://skylink.hpradar.com/data/aircraft.json
 ```
 
 - Contacts merge by ICAO address; the freshest fix wins.
+- Feed the community too. Point the same receiver at [adsb.lol](https://www.adsb.lol/)
+  and put the key it gives feeders in `ADSB_LOL_API_KEY`: the anonymous API
+  allows 500 requests a day per address, a feeder key 7,200. adsb.lol data is
+  ODbL 1.0, so credit adsb.lol wherever you republish it.
 - Inside Docker, `localhost` is the API container. Use the receiver's LAN
   address.
 - For an ESP32 or e-ink desk display, `GET /api/overhead` returns the nearest
@@ -612,7 +616,7 @@ decision history is [docs/decisions.md](docs/decisions.md).
 
 ```bash
 # run from the repo ROOT (from apps/api, .env auth resolves and every call 401s)
-OSINT_DISABLE_BACKGROUND=1 apps/api/.venv/bin/pytest apps/api -q   # 3338 passed + 21 skipped
+OSINT_DISABLE_BACKGROUND=1 apps/api/.venv/bin/pytest apps/api -q   # 3398 passed + 21 skipped
 pnpm -r test                          # vitest (web, shared)
 pnpm -r typecheck
 bash scripts/verify.sh                # typecheck + lint + web unit + api tests

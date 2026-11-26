@@ -30,7 +30,7 @@ def test_feed_urls_filters_to_localhost_when_sidecar_only(monkeypatch: pytest.Mo
     monkeypatch.setenv("ADSB_FR24_ENABLED", "0")
     monkeypatch.setenv(
         "ADSB_FEED_URLS",
-        "https://globe.theairtraffic.com/data/aircraft.json,http://127.0.0.1:8090/aircraft.json",
+        "https://skylink.hpradar.com/data/aircraft.json,http://127.0.0.1:8090/aircraft.json",
     )
     monkeypatch.setenv("ADSB_SIDECAR_ONLY", "1")
     get_settings.cache_clear()
@@ -43,7 +43,7 @@ def test_feed_urls_filters_to_localhost_when_sidecar_only(monkeypatch: pytest.Mo
     # itself excluded under sidecar-only (asserted above by the localhost-only
     # equality). Asserting a COUNT here made adding a tier look like a
     # regression; assert what the flag is actually about.
-    assert "https://globe.theairtraffic.com/data/aircraft.json" in urls
+    assert "https://skylink.hpradar.com/data/aircraft.json" in urls
     assert "http://127.0.0.1:8090/aircraft.json" in urls
 
 
@@ -53,10 +53,10 @@ def test_feed_urls_keeps_list_when_sidecar_only_but_no_localhost(
     monkeypatch.setenv("ADSB_FR24_ENABLED", "0")
     # Safety: a deploy with the flag on but no sidecar configured must NOT zero
     # the feed — it keeps the remote mirrors rather than serving nothing.
-    monkeypatch.setenv("ADSB_FEED_URLS", "https://globe.theairtraffic.com/data/aircraft.json")
+    monkeypatch.setenv("ADSB_FEED_URLS", "https://skylink.hpradar.com/data/aircraft.json")
     monkeypatch.setenv("ADSB_SIDECAR_ONLY", "1")
     get_settings.cache_clear()
-    assert adsb._feed_urls() == ["https://globe.theairtraffic.com/data/aircraft.json"]
+    assert adsb._feed_urls() == ["https://skylink.hpradar.com/data/aircraft.json"]
 
 
 @pytest.mark.asyncio

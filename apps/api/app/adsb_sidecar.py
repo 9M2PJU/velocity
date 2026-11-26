@@ -1,6 +1,6 @@
 """Lifespan-managed headless-browser tar1090 sidecar.
 
-The keyless readsb mirrors (theairtraffic, hpradar) cover ~11k aircraft, but
+The keyless readsb mirror (hpradar) covers ~6k aircraft, but
 the Cloudflare-gated aggregators (airplanes.live, adsbexchange) — which carry
 the freshest, densest coverage — 403 any server-side httpx. A real headless
 Chromium clears Cloudflare and reads tar1090's own ``g.planesOrdered`` store

@@ -39,9 +39,8 @@ CANDIDATES = [
     # identity — not a feed, tells you which exit each column is using
     "https://1.1.1.1/cdn-cgi/trace",
     # ADS-B: readsb aircraft.json mirrors + the /v2 APIs
-    "https://globe.theairtraffic.com/data/aircraft.json",
     "https://skylink.hpradar.com/data/aircraft.json",
-    "https://api.adsb.lol/v2/point/0/0/20000",
+    "https://api.adsb.lol/v2/point/51.5/0/250",
     "https://globe.airplanes.live/data/aircraft.json",
     "https://globe.adsb.fi/data/aircraft.json",
     "https://globe.adsbexchange.com/data/aircraft.json",

@@ -265,6 +265,26 @@ async def status() -> dict[str, Any]:
                 )
             )
 
+    # adsb.lol's published quota (app/upstream_policy.py). Past it, every
+    # api.adsb.lol call is refused until 0000 UTC, which reads as lookups and
+    # the military set going quiet; this says why.
+    from app import upstream_policy  # noqa: PLC0415
+
+    q = upstream_policy.usage()
+    detail = f"{q['used_today']} of {q['quota']} requests today"
+    if q["keyed"]:
+        detail += " (feeder key)"
+    if q["retry_after_s"]:
+        detail += f", waiting {q['retry_after_s']} s on Retry-After"
+    feeds.append(
+        _feed(
+            "adsb.lol API quota",
+            q["used_today"] < q["quota"] and not q["retry_after_s"],
+            detail + ".",
+            adsb_lol_quota=q,
+        )
+    )
+
     overall = "operational" if aircraft >= _AIRCRAFT_FLOOR else ("degraded" if aircraft else "down")
     return {
         "status": overall,

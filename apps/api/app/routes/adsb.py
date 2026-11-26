@@ -40,6 +40,7 @@ import hashlib
 import json
 import threading
 import time
+from collections.abc import Callable
 from math import cos, radians, sin, sqrt
 from typing import Any
 
@@ -61,6 +62,7 @@ from app import (
     adsb_opensky_gaps,
     adsb_sidecar,
     sidecar_token,
+    upstream_policy,
     ws_limits,
 )
 from app.auth import require_ws_key
@@ -503,17 +505,12 @@ _HEAD_HOSTS: list[str] = [
 # above works this one costs zero requests, and a deploy on a different egress
 # still gets it. On 429 / 403 / 451 / 5xx we walk to the next; if all fail we
 # fall through to the per-cell grid, so a blip never blanks the map.
-_FIREHOSE_URLS: tuple[str, ...] = (
-    # adsb.lol full-snapshot quirk: a /v2/point at the globe centre with a
-    # planet-spanning radius returns EVERY aircraft adsb.lol knows, keyless and
-    # — unlike the /v2/all* verbs and the aircraft.json mirrors — NOT
-    # Cloudflare/451-blocked from a datacenter egress. Measured 8,473 from the
-    # droplet and 11,441 from the dev egress on 2026-08-21. It is the reliable
-    # breadth partner to OpenSky's ~9k; unioned by icao24 the two push the
-    # snapshot back toward ~13k.
-    "https://api.adsb.lol/v2/point/0/0/20000",
-    "https://opendata.adsb.fi/api/v2/snapshot",
-)
+#
+# REMOVED 2026-11-26 — api.adsb.lol/v2/point/0/0/20000. The planet-radius quirk
+# is closed: it answers 403 "radius exceeds 250 NM" to every client, and each
+# try spent one of the 500 requests/day adsb.lol allows an anonymous IP
+# (app/upstream_policy.py). docs/decisions.md, 2026-11-26.
+_FIREHOSE_URLS: tuple[str, ...] = ("https://opendata.adsb.fi/api/v2/snapshot",)
 
 
 def _disabled_hosts() -> set[str]:
@@ -544,11 +541,24 @@ def firehose_urls() -> tuple[str, ...]:
     return tuple(u for u in _FIREHOSE_URLS if _host_of(u) not in off)
 
 
+def grid_hosts() -> list[str]:
+    """Hosts the per-cell grid and anchor fallback may spend requests on.
+
+    head_hosts() minus api.adsb.lol unless a feeder key is set: anonymous
+    adsb.lol is 500 requests/day per IP (app/upstream_policy.py) and a degraded
+    grid would burn that in minutes, taking the military set and every lookup
+    down until 0000 UTC. MAY be empty; the grid then yields nothing."""
+    hosts = head_hosts()
+    if upstream_policy.daily_quota() > upstream_policy.ANON_DAILY:
+        return hosts
+    return [h for h in hosts if _host_of(h) != "api.adsb.lol"]
+
+
 def _primary_host_idx(lat: float, lon: float) -> int:
     """Deterministic (lat,lon) → primary host index. Stable across polls."""
     key = f"{lat:.4f}:{lon:.4f}".encode()
     h = hashlib.md5(key, usedforsecurity=False).digest()
-    return h[0] % len(head_hosts())
+    return h[0] % max(1, len(grid_hosts()))
 
 
 # Anchor fallback — coarse continental hub list. Only fires when the full
@@ -606,7 +616,7 @@ async def _fetch_anchor_fallback(
     async def hit_anchor(lat: float, lon: float) -> list[dict[str, Any]]:
         primary_idx = _primary_host_idx(lat, lon)
         async with _UPSTREAM_SEMAPHORE:
-            hosts = head_hosts()
+            hosts = grid_hosts()
             for offset in range(len(hosts)):
                 host = hosts[(primary_idx + offset) % len(hosts)]
                 url = f"{host}/v2/point/{lat}/{lon}/250"
@@ -734,7 +744,7 @@ async def _fetch_cell(
     async def load_cell() -> list[dict[str, Any]]:
         client = get_client()
         async with _UPSTREAM_SEMAPHORE:
-            hosts = head_hosts()
+            hosts = grid_hosts()
             for offset in range(len(hosts)):
                 host = hosts[(primary_idx + offset) % len(hosts)]
                 url = f"{host}/v2/point/{lat}/{lon}/250"
@@ -1039,8 +1049,8 @@ async def _firehose_throttled() -> list[dict[str, Any]] | None:
     return _FIREHOSE_RAW or None
 
 
-# Keyless full-feed ADS-B. Open global readsb/tar1090 instances (theairtraffic,
-# hpradar, the user's own ultrafeeder) serve their FULL aircraft set as
+# Keyless full-feed ADS-B. Open global readsb/tar1090 instances (hpradar,
+# the user's own ultrafeeder) serve their FULL aircraft set as
 # aircraft.json — no key, no Cloudflare block — so they add the aircraft
 # OpenSky's network misses (measured union ~14k vs ~12.7k OpenSky-only).
 #
@@ -1054,7 +1064,9 @@ async def _firehose_throttled() -> list[dict[str, Any]] | None:
 _FEED_SLICES: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # url -> (mono_ts, ac)
 _FEED_NEXT_PULL: dict[str, float] = {}  # url -> next monotonic pull time
 _FEED_SLICE_MAX_AGE_S = 180.0
-# Some hosts (adsb.lol) answer 451 to a non-browser User-Agent — send a real one.
+# Browser UA for the remaining mirrors. adsb.lol hosts get an honest UA instead,
+# set by app/upstream_policy.py (its old 451-to-non-browser rule no longer holds,
+# measured 2026-11-26) — do not route adsb.lol back through this.
 _FEED_UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -1119,41 +1131,17 @@ def _feed_interval(url: str) -> float:
         return s.adsb_feed_fast_interval_s  # sidecar — no rate limit, keep fresh
     if "/v2/" in url or "/re-api" in url:
         return s.adsb_feed_slow_interval_s  # rate-limit-sensitive API
-    if "theairtraffic.com" in url:
-        # theairtraffic is the FRESHEST + BIGGEST real source measured from this
-        # egress: ~10k aircraft, position age median ~1.6 s, and the ~5 MB body
-        # now downloads in ~2 s (not the old 4-9 s). It's pulled in the BACKGROUND
-        # (_pull_one_feed), so a ~2 s download never blocks the fan-out — there's
-        # no reason to throttle it to 30 s. Pull it fast so the bulk of aircraft
-        # carry genuinely fresh REAL positions (operator wants real data refreshed
-        # consistently, NOT synthesized motion between stale fixes).
-        # 5 -> 3 s: a measured 74% of the snapshot (9.7k of 13k) is theairtraffic-
-        # sourced, so its cadence IS how often most aircraft get a distinct fix.
-        # Its CDN rebuilds ~1 s and ETag/304 absorbs unchanged polls, so 3 s is
-        # ~1.9 MB/s sustained bandwidth (vs ~0.8 at 5 s) — the trade for halving
-        # the worst-case position age from ~5 s to ~3 s (the start-to-start
-        # re-arming fix in _pull_one_feed). Floor >=3 s (never the ~1 s that
-        # matches the CDN rebuild and wastes half the pulls on 304).
-        return max(3.0, s.adsb_feed_interval_s)
     return s.adsb_feed_interval_s  # full aircraft.json mirror
 
 
 def _feed_timeout(url: str) -> httpx.Timeout:
-    # httpx connect/read budget. theairtraffic.com gets a tight connect so a
-    # stalled handshake bails fast; the TOTAL wall-clock cap below is what bounds
-    # its slow body.
+    # httpx connect/read budget; the TOTAL wall-clock cap below bounds a slow body.
     if "127.0.0.1" in url or "localhost" in url:
         # Localhost sidecar (~2-3 MB body): a generous READ timeout so a chunk
         # delayed by event-loop contention (other subsystems saturating the loop)
         # doesn't abort the pull mid-stream. No network cost — it's a unix-fast
         # loopback transfer; the only reason it's ever slow is the loop being busy.
         return httpx.Timeout(60.0, connect=5.0)
-    if "theairtraffic.com" in url:
-        # Read bumped 5 -> 12s: its ~5.7 MB body downloads in ~2.4s bare but can
-        # exceed a 5s per-read under egress contention, aborting the pull → an
-        # EMPTY slice → the union collapses to hpradar-only (~8k instead of ~12k).
-        # Connect stays tight (3s) so a stalled handshake still bails fast.
-        return httpx.Timeout(12.0, connect=3.0)
     return httpx.Timeout(12.0, connect=5.0)
 
 
@@ -1173,17 +1161,8 @@ def _feed_total_s(url: str) -> float:
     # this makes the backend RELIABLY hit that floor; it does not beat it.
     if "127.0.0.1" in url or "localhost" in url:
         return 60.0
-    # Total wall-clock cap per feed, enforced with asyncio.wait_for. httpx's read
-    # timeout is PER-CHUNK, so theairtraffic.com's 3.6MB aircraft.json — which
-    # streams steadily over 4-9s — never trips a 5s read timeout and was pushing
-    # the fan-out onto its 10s cap, holding the refresh well above the 5s target.
-    # The body streams steadily over 4-9 s, so the cap must clear that or the
-    # pull aborts every time and theairtraffic contributes 0 (measured: 8.2 k
-    # aircraft never landing). 9 s clears the body and still fits the 10 s fanout
-    # budget; the slow 30 s cadence (see _feed_interval) means this longer pull
-    # runs rarely and is carried forward 180 s in between.
-    if "theairtraffic.com" in url:
-        return 9.0
+    # Total wall-clock cap per feed, enforced with asyncio.wait_for: httpx's read
+    # timeout is PER-CHUNK, so a multi-MB body streaming steadily never trips it.
     return 13.0
 
 
@@ -1228,7 +1207,9 @@ def _sync_feed_client() -> httpx.Client:
     if _SYNC_FEED_CLIENT is None:
         with _SYNC_FEED_CLIENT_LOCK:
             if _SYNC_FEED_CLIENT is None:
-                _SYNC_FEED_CLIENT = httpx.Client(follow_redirects=True)
+                _SYNC_FEED_CLIENT = httpx.Client(
+                    follow_redirects=True, event_hooks=upstream_policy.SYNC_EVENT_HOOKS
+                )
     return _SYNC_FEED_CLIENT
 
 
@@ -1268,6 +1249,8 @@ def _fetch_one_feed_sync(url: str) -> tuple[float, list[dict[str, Any]] | Any]:
         prev = _FEED_ETAGS.get(url)
         if prev:
             headers["If-None-Match"] = prev
+        # The per-host policy (app/upstream_policy.py) runs as this client's
+        # event hooks, on every redirect hop; it leaves loopback untouched.
         r = _sync_feed_client().get(url, timeout=_feed_timeout(url), headers=headers)
         if r.status_code == 304:
             return time.monotonic(), _UNCHANGED
@@ -1290,8 +1273,8 @@ def _fetch_one_feed_sync(url: str) -> tuple[float, list[dict[str, Any]] | Any]:
 # One INDEPENDENT background pull task per feed url. A shared gather over all due
 # feeds was a freshness trap: a dead/slow feed (adsb.lol /v2 times out at ~20 s
 # from a datacenter egress) held the whole gather, gating the fresh mirrors
-# (theairtraffic ~2 s, hpradar ~0.4 s) to the slow feed's cadence — so served
-# positions were ~14 s old even though theairtraffic's raw data is ~1.6 s. Per
+# (the mirrors, ~0.4-2 s) to the slow feed's cadence — so served
+# positions were ~14 s old even though the mirrors' raw data is ~1.6 s. Per
 # feed each runs on its own cadence; a slow feed only delays itself.
 _FEED_TASKS: dict[str, asyncio.Task[None]] = {}
 # Last FR24 pull's shape, for /api/status: how many boxes were walked and how
@@ -1402,7 +1385,7 @@ async def _pull_one_feed(url: str) -> None:
         # droplet ran the loop at ~85%) that starves the OTHER feeds' reads until
         # they exceed _feed_total_s and cancel — leaving EMPTY slices and an empty
         # snapshot even though every mirror returns 200 with ~10k aircraft (the
-        # exact prod symptom: theairtraffic/hpradar 200 in the log, /api/adsb/global
+        # exact prod symptom: mirrors 200 in the log, /api/adsb/global
         # = 0). A blocking sync get+parse the OS services immediately regardless of
         # loop load (measured 9.0 s on-loop -> 0.9 s threaded; socket I/O releases
         # the GIL so the loop keeps running). ts is captured in-thread so the slice
@@ -1430,7 +1413,7 @@ async def _pull_one_feed(url: str) -> None:
         # back to the STALE OpenSky-cache clock (frozen at the once/day pull, so it
         # climbs to >20m), AND _merge_with_previous can't carry the contact forward
         # (its 180s age gate needs a numeric seen_at) so it blinks between pulls.
-        # theairtraffic/hpradar are the freshness PRIMARY (~11k @ ~1s here); their
+        # the mirrors are the freshness PRIMARY (~11k @ ~1s here); their
         # own receipt time is the honest, advancing "Last seen".
         now_wall = time.time()
         for a in ac:
@@ -1444,7 +1427,7 @@ async def _readsb_feeds() -> list[dict[str, Any]]:
     Each DUE feed is refreshed by its OWN background task (kicked here, never
     awaited) so a slow mirror can't stall the fan-out or the other feeds. Returns
     the union deduped by icao24, FRESHEST upstream observation winning (so
-    theairtraffic's ~1.6 s fixes beat hpradar's ~5 s where they overlap). Stale
+    a ~1.6 s fix beats a ~5 s one where they overlap). Stale
     slices (> _FEED_SLICE_MAX_AGE_S) and de-configured feeds are dropped.
     """
     urls = _feed_urls()
@@ -1466,7 +1449,7 @@ async def _readsb_feeds() -> list[dict[str, Any]]:
     # PLUS the upstream position age inside it. Comparing raw seen_pos across
     # slices was a freeze bug: a feed that succeeds once then goes dead (adsb.lol
     # /v2 times out every cycle from this egress) keeps a FROZEN slice whose
-    # seen_pos stamps stay low, so it beat the live theairtraffic feed and the
+    # seen_pos stamps stay low, so it beat a live mirror and the
     # whole snapshot stopped moving. Folding in the slice's own age makes a stale
     # slice lose, so the genuinely freshest REAL fix wins.
     best: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -1910,7 +1893,7 @@ async def _do_global_fanout() -> dict[str, Any]:
                 by_id[fid] = f
                 seen_by.setdefault(fid, set()).add("opensky")
 
-    # 2. Keyless full-feed readsb instances (theairtraffic, hpradar, the user's
+    # 2. Keyless full-feed readsb instances (hpradar, the user's
     #    ultrafeeder) — full global aircraft.json at ~1s. Adds the aircraft
     #    OpenSky's feeders miss (+~1.3k measured) and is fresher, so it merges
     #    AFTER OpenSky.
@@ -2841,11 +2824,52 @@ async def _union_verb(verb: str, source: str | None = None) -> dict[str, Any]:
     return _aircraft_geojson(merged, source=source)
 
 
+async def _snapshot_matching(keep: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    """Isolated copy of the snapshot features `keep` accepts. Filters and copies
+    under `_SNAPSHOT_LOCK`: the refresher updates retained features in place in a
+    worker thread while it holds that lock, so a lock-free read could pair one
+    fix's position with another's squawk."""
+    if not _SNAPSHOT_STARTED:
+        await global_snapshot()  # bootstrap once; later calls never block on it
+    async with _SNAPSHOT_LOCK:
+        view = snapshot_view()
+        return isolate_fc({"features": [f for f in view.get("features") or [] if keep(f)]})
+
+
+# WHO is military comes from the aggregators' /v2/mil verb; WHERE they are comes
+# from our own 1 s snapshot. The verb is on api.adsb.lol's daily quota (500
+# anonymous, 7,200 with a feeder key — app/upstream_policy.py), so the set is
+# refreshed slowly: membership changes on the scale of departures, positions do
+# not. A member the snapshot does not carry is left out rather than drawn at a
+# position up to one refresh old.
+_MIL_SET_TTL_ANON_S = 300.0
+_MIL_SET_TTL_KEYED_S = 30.0
+# An EMPTY member set is a failed refresh (every host refused or errored), not
+# "no military aircraft airborne": retry it soon, and draw the last good set
+# meanwhile rather than blanking the layer for a whole TTL.
+_MIL_SET_EMPTY_RETRY_S = 30.0
+_MIL_LAST_IDS: set[Any] = set()
+
+
 @router.get("/api/adsb/live/mil")
 async def adsb_live_mil() -> dict[str, Any]:
-    return await cache.get_or_fetch(
-        "airplaneslive:mil", 30.0, lambda: _union_verb("mil", source="adsb_mil")
+    keyed = upstream_policy.daily_quota() > upstream_policy.ANON_DAILY
+    members = await cache.get_or_fetch(
+        "adsb:mil:set",
+        _MIL_SET_TTL_KEYED_S if keyed else _MIL_SET_TTL_ANON_S,
+        lambda: _union_verb("mil", source="adsb_mil"),
     )
+    global _MIL_LAST_IDS
+    ids = {f.get("id") for f in members.get("features") or []}
+    if ids:
+        _MIL_LAST_IDS = ids
+    else:
+        cache.shorten("adsb:mil:set", _MIL_SET_EMPTY_RETRY_S)
+        ids = _MIL_LAST_IDS
+    fc = await _snapshot_matching(lambda f: f.get("id") in ids)
+    for f in fc["features"]:
+        f["properties"]["source"] = "adsb_mil"
+    return fc
 
 
 @router.get("/api/adsb/live/squawk/{code}")
@@ -2857,28 +2881,17 @@ async def adsb_live_squawk(code: str) -> dict[str, Any]:
     )
 
 
+_EMERGENCY_SQUAWKS = frozenset({"7500", "7600", "7700"})
+
+
 @router.get("/api/adsb/live/emergencies")
 async def adsb_live_emergencies() -> dict[str, Any]:
-    async def load() -> dict[str, Any]:
-        # Union all three squawk codes across all hosts concurrently, dedup by hex.
-        results = await asyncio.gather(
-            _union_verb("squawk/7500"),
-            _union_verb("squawk/7600"),
-            _union_verb("squawk/7700"),
-        )
-        seen: set[str] = set()
-        feats: list[dict[str, Any]] = []
-        for fc in results:
-            for f in fc.get("features") or []:
-                hexid = str((f.get("properties") or {}).get("icao24") or "").lower()
-                if hexid and hexid in seen:
-                    continue
-                if hexid:
-                    seen.add(hexid)
-                feats.append(f)
-        return {"type": "FeatureCollection", "features": feats}
-
-    return await cache.get_or_fetch("airplaneslive:emerg", 15.0, load)
+    # Our own snapshot already carries every contact's squawk at 1 s. This used
+    # to be three /v2/squawk verbs per host every 15 s (~17k requests/day to
+    # api.adsb.lol alone, against a 500/day anonymous quota).
+    return await _snapshot_matching(
+        lambda f: str((f.get("properties") or {}).get("squawk") or "") in _EMERGENCY_SQUAWKS
+    )
 
 
 # ── adsb.lol v2 lookup endpoints ─────────────────────────────────────────────

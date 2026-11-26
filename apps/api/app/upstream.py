@@ -17,6 +17,8 @@ from typing import Any, TypeVar
 
 import httpx
 
+from app import upstream_policy
+
 _CLIENT: httpx.AsyncClient | None = None
 # host -> health row. Written only from the single uvicorn loop (get_client()
 # is never called from a thread; the sync ADS-B path at routes/adsb.py has its
@@ -299,6 +301,14 @@ def _log_tls_failure(host: str, exc: BaseException) -> None:
     )
 
 
+async def _policy_request(request: httpx.Request) -> None:
+    upstream_policy.prepare(request)
+
+
+async def _policy_response(response: httpx.Response) -> None:
+    upstream_policy.observe(response)
+
+
 class _InstrumentedClient(httpx.AsyncClient):
     """The shared client, plus one row per request in the health registry.
 
@@ -327,7 +337,10 @@ class _InstrumentedClient(httpx.AsyncClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("follow_redirects", True)
         hooks = dict(kwargs.pop("event_hooks", None) or {})
-        hooks["response"] = [_refuse_downgrade, *hooks.get("response", [])]
+        # Hooks run on EVERY redirect hop, so a hop that lands on a policed host
+        # is gated, counted and re-headered like a direct request.
+        hooks["request"] = [_policy_request, *hooks.get("request", [])]
+        hooks["response"] = [_refuse_downgrade, _policy_response, *hooks.get("response", [])]
         kwargs["event_hooks"] = hooks
         super().__init__(*args, **kwargs)
 
@@ -336,6 +349,8 @@ class _InstrumentedClient(httpx.AsyncClient):
         t0 = time.perf_counter()
         try:
             response = await super().send(request, **kwargs)
+        except upstream_policy.PolicyRefused:
+            raise  # our own choice not to send: the host was never contacted
         except Exception as exc:
             try:
                 record_failure(host, f"{type(exc).__name__}: {exc}")

@@ -1,7 +1,7 @@
 """Rotating outbound proxy pool for the shared upstream client.
 
 WHY: several upstreams gate on the CALLER'S IP, not on credentials —
-airplanes.live and globe.theairtraffic.com answer a datacenter address with a
+airplanes.live answers a datacenter address with a
 Cloudflare 403 (measured), adsb.lol rate-limits per source IP, and OpenSky's
 anonymous credit budget is per IP. An operator who has their own egress
 addresses can spread the load across them instead of burning one.

@@ -12,7 +12,7 @@ breadth and is static until the next pull), and the count of distinct ICAO24
 whose position changed > 25 m between the two samples (= visibly moving). If the
 moving count is high the motion pipeline is healthy and any remaining stillness
 is the oceanic OpenSky-only tier; if it's near zero in prod, the keyless feeds
-(theairtraffic/hpradar) are not landing from that egress — probe them with
+(hpradar) are not landing from that egress — probe them with
 tools/probe_adsb_mirrors.py.
 """
 from __future__ import annotations

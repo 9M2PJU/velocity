@@ -180,13 +180,13 @@ dead provider.
 **There is already a mature ADS-B pipeline here.** `apps/api/app/routes/adsb.py`
 is ~3,150 lines with a sticky snapshot, a pre-rendered gzipped world blob, a
 `/ws/adsb` push transport, per-feed background pull tasks, ETag/304 handling and
-freshest-observation-wins merging. And `ADSB_FEED_URLS` **already lists all three
-keyless hosts**:
+freshest-observation-wins merging. And `ADSB_FEED_URLS` **already lists the
+keyless hosts** (theairtraffic was dropped 2026-11-26 on its terms, and
+adsb.lol's planet-radius query, both measured above, closed the same month —
+`docs/decisions.md`):
 
 ```
-https://globe.theairtraffic.com/data/aircraft.json,
-https://skylink.hpradar.com/data/aircraft.json,
-https://api.adsb.lol/v2/point/0/0/20000
+https://skylink.hpradar.com/data/aircraft.json
 ```
 
 So the correct answer to "build me a pipeline" was **not** to write a new tier. An

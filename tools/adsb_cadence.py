@@ -48,8 +48,7 @@ from adsb_ocean_probe import (  # noqa: E402
 
 TARGETS: list[tuple[str, str, str]] = [
     # name, list key, url
-    ("adsb.lol", "ac", "https://api.adsb.lol/v2/point/0/0/20000"),
-    ("tar1090-globe", "aircraft", "https://globe.theairtraffic.com/data/aircraft.json"),
+    ("adsb.lol", "ac", "https://api.adsb.lol/v2/point/51.5/0/250"),
     ("hpradar", "aircraft", "https://skylink.hpradar.com/data/aircraft.json"),
 ]
 

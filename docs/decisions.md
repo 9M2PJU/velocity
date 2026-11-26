@@ -1255,6 +1255,7 @@ with real bodies rendered.
 
 ## Backend test baseline history
 
+- 2026-11-24: 3338 passed + 21 skipped in ~240 s (branch glama-tool-quality-2026-11); displaced 2026-11-26 by 3398 + 21 (branch feeder-ethics-2026-11: theairtraffic dropped, adsb.lol quota policy and its review follow-ups, snapshot-fed mil/emergency layers, ADS-C test clock pinned).
 - 2026-11-21: 3332 passed + 21 skipped in ~268 s (branch slate-native-surfaces-2026-11); displaced 2026-11-24 by 3338 + 21 (branch glama-tool-quality-2026-11: MCP_TOOLSET core/full guard, README tool-count guard reworked).
 - 2026-11-21: 3284 passed + 21 skipped in ~268 s (branch security-deps-2026-11); displaced the same day by 3332 + 21 (branch slate-native-surfaces-2026-11: master merged with the OSM military features layer, military vessel tiers, HTTP connections and local target board).
 - 2026-10-17: 3276 passed + 21 skipped in ~317 s (branch reach-wave-2026-10); displaced 2026-11-21 by 3284 + 21 (branch security-deps-2026-11: the jail binds a base Python that lives outside /usr, plus its guard).
@@ -3903,3 +3904,68 @@ tier goes empty with a stated reason; it does not escalate.
   636 KB, 45 ADS-C decoded, 43 under the cap (FDX7 60.7N 43.6W, RAM251L 47.0N
   39.4W, UAL84 53.2N 29.0W).
 
+
+## Upstream terms: theairtraffic dropped (2026-11-26)
+
+Operator directive: "fully drop theairtraffic". Probed this day from the dev
+egress: `globe.theairtraffic.com/data/aircraft.json` answers **302 to
+`https://theairtraffic.com/terms`** for every client (honest UA, curl, and the
+Chrome UA the feed poller sent). The terms (updated 2026-10-31) say the map's
+data files "are not a public API", "Don't bulk-download our full feed or history
+without permission", "Identify your software honestly ... don't imitate a web
+browser", and allow personal, non-commercial use only; access is an API key on
+request. The default feed list was pulling its full feed every 3 s with a
+spoofed Chrome UA — exactly what those terms refuse.
+
+Removed from the default `ADSB_FEED_URLS`, both local `.env` files,
+`.env.example`, README, the per-host cadence/timeout special cases in
+`routes/adsb.py`, and the probe lists under `tools/`. Dated research docs under
+`docs/adsb-research/` and `docs/adsb-keyless-ocean-coverage.md` keep their
+historical measurements. Coming back means a key from them, not a probe that
+answers. → `tests/test_upstream_terms.py`
+
+## adsb.lol: published quota, and the dead planet query (2026-11-26)
+
+Probed this day from the dev egress:
+
+- `api.adsb.lol/v2/point/0/0/20000` → **403 `radius exceeds 250 NM`** for every
+  UA. The planet-radius quirk the ≥8 000 line leaned on is closed. It sat in
+  BOTH the firehose list (every 15-30 s) and the default feed list (every
+  20 s): ~7k guaranteed refusals a day.
+- `www.adsb.lol/docs/open-data/api`: "license: ODbL 1.0"; "no key: 500
+  requests/day per IP"; feeders get "7,200/day"; over quota is "429 with
+  Retry-After"; key goes in `x-api-key`.
+- `api.adsb.lol/v2/point/51/0/50` with `velocity-osint/1.0` → 200 (twice), so
+  the old "adsb.lol 451s a non-browser UA" no longer holds.
+- `/v2/mil` → 215 aircraft; the frontend polled it every 30 s, and the
+  emergencies layer called `/v2/squawk/{7500,7600,7700}` every 15 s: ~20k
+  requests a day against a 500/day quota.
+
+Done:
+
+- Planet query removed from `_FIREHOSE_URLS`, the default `ADSB_FEED_URLS`,
+  env files and docs.
+- `app/upstream_policy.py`, called from `_InstrumentedClient.send` and the
+  feed poller's sync client: honest UA on every adsb.lol host, `x-api-key` from
+  `ADSB_LOL_API_KEY`, per-UTC-day count refusing past 500 (7,200 keyed), and
+  Retry-After honoured. A refusal is an `httpx.TransportError`, so existing
+  host-walk paths treat it as "this host is out".
+- `/api/adsb/live/emergencies` filters our own snapshot by squawk: zero
+  upstream calls. `/api/adsb/live/mil` refreshes the MEMBER set every 300 s
+  anonymous (30 s keyed) and takes positions from the snapshot; a member the
+  snapshot lacks is not drawn. An EMPTY refresh (every host refused or failed)
+  is retried after 30 s while the last good set is served, so during an outage
+  the set can be refetched once per 30 s, not once per 300 s.
+- Follow-ups from review, same day: the policy also runs as the feed poller's
+  sync-client hooks (every redirect hop), strips our key from a hop that leaves
+  api.adsb.lol (httpx drops only `Authorization` cross-origin), reads a
+  Retry-After HTTP-date, and persists the day's count to
+  `<data dir>/adsb-lol-quota.json` so a restart does not reset the quota (one
+  API process assumed). The grid, anchor fallback and AOI direct fetches use
+  `grid_hosts()`, which leaves keyless adsb.lol out.
+- Layer licence strings and NOTICE now say ODbL; README asks receiver owners
+  to feed adsb.lol and use the key.
+
+Not done here: the `:8090` sidecar's adsb.lol globe page (operator kept the
+sidecar targets as they are), and the correlate runner's direct
+airplanes.live loops. → `tests/test_upstream_policy.py`

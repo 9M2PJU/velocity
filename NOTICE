@@ -18,7 +18,9 @@ prohibit commercial use outright.
 Notable upstreams and their terms (non-exhaustive; verify before relying on):
 
 - ACLED (acleddata.com) — non-commercial / academic; attribution required.
-- adsb.fi, airplanes.live, adsb.lol — community ADS-B; non-commercial terms.
+- adsb.fi, airplanes.live — community ADS-B; non-commercial terms.
+- adsb.lol — community ADS-B; data under ODbL 1.0 (attribution, share-alike).
+  API quota 500 requests/day per IP, 7,200 with a feeder key.
 - OpenSky Network — research / non-commercial; attribution required.
 - NASA FIRMS, EONET, GIBS — NASA open data; attribution appreciated.
 - USGS earthquakes; NOAA SWPC — US Government public domain.

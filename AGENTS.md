@@ -44,7 +44,10 @@ not regress any of them. If unsure, leave the relevant code path alone.
   ADS-B truth instantly. The operator explicitly chose this over the prior glide,
   with full knowledge it had been rejected twice before (see memory
   `adsb-motion-glide-to-fix`). Do NOT "fix the jump" back to a glide.
-- **NEVER synthesize/predict aircraft motion — real observed fixes only.** Teleport
+- **On the DEFAULT path, NEVER synthesize/predict aircraft motion — real observed
+  fixes only.** The one sanctioned exception is the `aircraftDeadReckon` opt-in
+  (OFF by default; rules in `apps/web/CLAUDE.md`) — do not delete it as a
+  regression. Teleport
   shows ONLY real fixes; do NOT add interpolation, forward-extrapolation, or
   dead-reckoning to "smooth" it — that re-introduces the fake motion the operator
   rejected. The glide model (`upsertAircraftSamples`) was REMOVED in the teleport
@@ -246,27 +249,23 @@ shipping.
 
 - A session concluded "keyless aircraft caps at ~12.7 k, the aggregators block
   datacenter IPs, 21 k is impossible" — then the operator pointed at tar1090 /
-  sdr-enthusiasts and there WAS more: open mirrors (`globe.theairtraffic.com`,
-  `skylink.hpradar.com`), the `api.adsb.lol/v2/point/0/0/20000` full-snapshot
-  quirk, and a headless-browser bridge that reads tar1090's own
+  sdr-enthusiasts and there WAS more: an open mirror
+  (`skylink.hpradar.com`), the `api.adsb.lol/v2/point/0/0/20000` full-snapshot
+  quirk (closed by adsb.lol in 2026-11), and a headless-browser bridge that reads tar1090's own
   `g.planesOrdered` (~14.6 k). "Whole globe" means try harder: more hosts, the
   ecosystem's own tooling, a real browser for Cloudflare-gated sites.
 
 ### Feed hygiene (ADS-B / AIS upstreams)
 
 - Feeds pull in a BACKGROUND task (`_pull_due_feeds`) on per-feed cadences, so a
-  slow body never blocks the fan-out. `theairtraffic` is the freshness PRIMARY
-  (~10k aircraft, position age median ~1.6 s, ~5 MB body downloading in ~2 s from
-  current egress) and is pulled fast (~8 s) — the old 30 s throttle was sized for
-  a 4-9 s download that no longer holds. Each readsb `aircraft.json` is several
-  MB, so don't drop the mirror cadences to ~1 s; ~5-8 s is the freshness/bandwidth
-  balance. Smoothness for the operator comes from delivering REAL fixes fast +
-  steady, NOT from synthesizing motion (dead-reckoning is forbidden — see the
-  motion guardrail above).
-- Some hosts (adsb.lol) answer **HTTP 451 to a non-browser User-Agent** — feed
-  fetches must send a real browser UA. airplanes.live/adsb.fi/adsb.one
-  Cloudflare-block datacenter IPs entirely; only `theairtraffic` + `hpradar`
-  serve open `aircraft.json` keyless from a server.
+  slow body never blocks the fan-out. Each readsb `aircraft.json` is several
+  MB, so don't drop the mirror cadences to ~1 s. Smoothness for the operator
+  comes from delivering REAL fixes fast + steady, NOT from synthesizing motion
+  (dead-reckoning is forbidden on the default path; the `aircraftDeadReckon`
+  opt-in is the sanctioned exception — see the motion guardrail above).
+- A host's published terms outrank a measured "it answers": theairtraffic.com
+  was dropped 2026-11-26 because its terms say the data files are not a public
+  API (see `docs/decisions.md`). Read a host's terms before adding it.
 - AISStream has an API cap — keep it ON DEMAND (started on `/ws/ais` connect,
   stopped when the last viewer leaves). Keyless firehoses stay always-on.
 
