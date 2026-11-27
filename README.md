@@ -99,10 +99,10 @@ Security self-assessments:
 
 **You need one of:**
 
-| Route      | Requirements                                                                      |
-| ---------- | --------------------------------------------------------------------------------- |
-| Docker     | Docker 24+ with the `compose` plugin. That's all.                                 |
-| Bare metal | Node 20+, pnpm 9 (`corepack enable`), Python 3.12, `uv` (a plain venv also works) |
+| Route      | Requirements                                                                           |
+| ---------- | -------------------------------------------------------------------------------------- |
+| Docker     | Docker 24+ with the `compose` plugin. Build from source, or pull the published images. |
+| Bare metal | Node 20+, pnpm 9 (`corepack enable`), Python 3.12, `uv` (a plain venv also works)      |
 
 **Plus:** a WebGL2 browser (recent Chrome, Edge or Firefox). On a laptop with
 switchable graphics, run the browser on the discrete GPU.
@@ -125,6 +125,37 @@ Open <http://localhost:8080>.
 - History starts recording to a Docker volume straight away and survives
   `docker compose down`.
 - A short first-run tour shows where things are. Reopen it from **File → Settings…**.
+
+#### Run a published release
+
+A tagged release ships `linux/amd64` and `linux/arm64` images on GHCR, so the
+API and the web builder come from the registry instead of a local source build:
+
+```bash
+git clone https://github.com/AndrewCTF/velocity.git && cd velocity
+cp .env.example .env
+VERSION=v1.3.1    # any published tag: https://github.com/AndrewCTF/velocity/releases
+printf 'VELOCITY_VERSION=%s\nTIMESCALE_PASSWORD=%s\n' "$VERSION" "$(openssl rand -hex 24)" >> .env
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+- `ghcr.io/andrewctf/velocity-api:<tag>` and `ghcr.io/andrewctf/velocity-web:<tag>`
+  are pushed by [`publish.yml`](.github/workflows/publish.yml) only after CI and
+  the booted-stack browser smoke pass on that commit.
+- `VELOCITY_VERSION` must be a published tag. The prod file deliberately has no
+  default, so a box never silently drifts onto whatever `:latest` is today.
+- Only the two-line nginx front door is built locally: `pull` skips it with
+  "No image to be pulled", then `up -d` builds it from `infra/docker/nginx.Dockerfile`.
+- Each image carries an SPDX SBOM and build provenance as attestations:
+  `docker buildx imagetools inspect ghcr.io/andrewctf/velocity-api:$VELOCITY_VERSION --format '{{ json .SBOM }}'`.
+  Tags: <https://github.com/AndrewCTF/velocity/pkgs/container/velocity-api>.
+
+This is the authenticated profile. It binds nginx to `127.0.0.1:8080` and
+expects TLS from a reverse proxy on the host. With no `API_KEY` or Supabase the
+globe, replay, evidence capture and keyless feeds still work; compute, LLM,
+workflow and `/mcp` routes answer 503 instead of spending credits. See
+[auth and sessions](docs/security/auth-and-sessions.md).
 
 > **Local (open) mode.** The compute-heavy endpoints (LLM-backed Reports tabs,
 > recon, OSINT enrichment) _fail closed_ on a keyless box, so a public
